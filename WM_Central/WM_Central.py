@@ -19,6 +19,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from common import consola  # noqa: E402
+from common.auditoria import Auditoria  # noqa: E402
 from common.base_datos import BaseDatos, RUTA_BD  # noqa: E402
 from common.configuracion import campo_valido, entero_positivo, positivo, puerto  # noqa: E402
 from common.protocolo import Canal, ConexionCerrada, ErrorProtocolo, NACK  # noqa: E402
@@ -337,7 +338,7 @@ def credencial_caducada(fecha_alta, caducidad_s, ahora=None):
 
 class SesionMonitor:
     def __init__(self, registro, gestor=None, ip=None, exigir_autenticacion=False,
-                 caducidad_s=None):
+                 caducidad_s=None, auditoria=None):
         self.registro = registro
         self.gestor = gestor
         self.ip = ip
@@ -345,14 +346,12 @@ class SesionMonitor:
         # (pruebas y --sin-seguridad) se admite también el REGISTRO de Release 1.
         self.exigir_autenticacion = exigir_autenticacion
         self.caducidad_s = caducidad_s
+        self.auditoria = auditoria or Auditoria(registro.bd)
         self.ws_id = None
 
     def _auditar(self, accion, resultado, ws_id, detalle=None):
-        try:
-            self.registro.bd.insertar_auditoria("WS", accion, resultado, origen_id=ws_id,
-                                                ip=self.ip, detalle=detalle or {})
-        except (sqlite3.Error, ValueError) as error:
-            LOG.warning("No se pudo auditar %s de %s: %s", accion, ws_id, error)
+        # La IP es la del socket del Monitor (getpeername, decisión D9).
+        self.auditoria.registrar(accion, resultado, "WS", ws_id, self.ip, **(detalle or {}))
 
     def _autenticar(self, ws_id, credencial):
         if not campo_valido(ws_id) or not credencial:
@@ -457,8 +456,11 @@ class CentralTCP:
         self.servidor_kafka = servidor_kafka
         self.productor = None
         self.bd = BaseDatos(ruta_bd)
+        # data/auditoria.jsonl junto a la BD: una línea JSON por evento (#14).
+        self.auditoria = Auditoria(self.bd, Path(ruta_bd).parent / "auditoria.jsonl")
         self.registro = RegistroConexiones(self.bd)
-        self.gestor = GestorRiegos(self.registro, self.bd, self.publicar)
+        self.gestor = GestorRiegos(self.registro, self.bd, self.publicar,
+                                   auditoria=self.auditoria)
         LOG.info("SQLite: %s | %s operarios", self.bd.ruta, len(self.bd.listar_operarios()))
         for ws_id, estado in self.registro.estado().items():
             LOG.info("Estación recuperada: %s | %s | DESCONECTADA", ws_id, estado["ubicacion"])
@@ -532,11 +534,7 @@ class CentralTCP:
             # Se avisa y se audita al empezar el problema, no en cada mensaje.
             LOG.error("Imposible conectar con WS %s. Mensajes no comprensibles (%s)",
                       ws_id, motivo, extra={"color": "rojo"})
-            try:
-                self.bd.insertar_auditoria("WS", "MENSAJE_RECHAZADO", "KO", origen_id=ws_id,
-                                           detalle={"motivo": motivo})
-            except (sqlite3.Error, ValueError) as error:
-                LOG.warning("No se pudo auditar el mensaje rechazado: %s", error)
+            self.auditoria.registrar("MENSAJE_RECHAZADO", "KO", "WS", ws_id, motivo=motivo)
 
     def abrir_sobre(self, valor, topic):
         """Mensaje en claro listo para el gestor, o None si se rechaza.
@@ -625,12 +623,8 @@ class CentralTCP:
         return segura
 
     def _auditar_tls_fallido(self, direccion, error):
-        try:
-            self.bd.insertar_auditoria("WS", "AUTH_KO", "KO", ip=str(direccion[0]),
-                                       detalle={"motivo": "HANDSHAKE_TLS",
-                                                "error": str(error)[:200]})
-        except sqlite3.Error as fallo:
-            LOG.warning("No se pudo auditar el fallo TLS: %s", fallo)
+        self.auditoria.registrar("AUTH_KO", "KO", "WS", ip=str(direccion[0]),
+                                 motivo="HANDSHAKE_TLS", error=str(error)[:200])
 
     def atender(self, conexion, direccion):
         if self.contexto_tls is not None:
@@ -640,7 +634,8 @@ class CentralTCP:
         # La IP de la WS sale del socket (getpeername) y va a la auditoría (D9).
         sesion = SesionMonitor(self.registro, self.gestor, ip=str(direccion[0]),
                                exigir_autenticacion=self.exigir_autenticacion,
-                               caducidad_s=self.caducidad_credencial_s)
+                               caducidad_s=self.caducidad_credencial_s,
+                               auditoria=self.auditoria)
         canal = Canal(conexion, timeout=self.timeout)
         with conexion:
             try:

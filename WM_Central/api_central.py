@@ -28,7 +28,6 @@ from datetime import datetime, timezone
 import hmac
 import logging
 import re
-import sqlite3
 import threading
 import urllib.parse
 
@@ -125,11 +124,7 @@ class ApiCentral:
             raise ErrorApi(401, "Token de WM_W no válido")
 
     def _auditar(self, accion, resultado, ws_id, ip, detalle):
-        try:
-            self.central.bd.insertar_auditoria("WM_W", accion, resultado, origen_id=ws_id,
-                                               ip=ip, detalle=detalle)
-        except (sqlite3.Error, ValueError) as error:
-            LOG.warning("No se pudo auditar %s: %s", accion, error)
+        self.central.auditoria.registrar(accion, resultado, "WM_W", ws_id, ip, **detalle)
 
     # --- Estaciones ---------------------------------------------------------
 

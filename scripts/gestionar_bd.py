@@ -29,6 +29,11 @@ def main(argv=None):
     # Las estaciones se listan sin credencial ni clave: solo si las tienen.
     auditoria = acciones.add_parser("auditoria", help="Últimos eventos de auditoría")
     auditoria.add_argument("--limite", type=int, default=50)
+    # dest propio: args.accion ya es el subcomando (operario, auditoria...).
+    auditoria.add_argument("--accion", dest="filtro_accion",
+                           help="Solo esta acción (p. ej. AUTH_KO)")
+    auditoria.add_argument("--ws", help="Solo los eventos de esta estación u origen")
+    auditoria.add_argument("--desde", help="Desde esta fecha ISO 8601 (p. ej. 2026-12-01)")
     args = parser.parse_args(argv)
     try:
         bd = BaseDatos(args.db)
@@ -42,7 +47,9 @@ def main(argv=None):
         else:
             listar = {"operarios": bd.listar_operarios,
                       "estaciones": bd.listar_estaciones, "riegos": bd.listar_riegos,
-                      "auditoria": lambda: bd.listar_auditoria(limite=args.limite)}
+                      "auditoria": lambda: bd.listar_auditoria(
+                          limite=args.limite, accion=args.filtro_accion, origen_id=args.ws,
+                          desde=args.desde)}
             datos = listar[args.accion]()
             for fila in datos:
                 for campo in ("ultima_conexion", "inicio", "fin", "fecha_alta", "fecha_baja",

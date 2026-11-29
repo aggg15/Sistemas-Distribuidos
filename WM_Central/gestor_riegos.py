@@ -16,6 +16,7 @@ import sqlite3
 import threading
 import time
 
+from common.auditoria import Auditoria
 from common.topics import TOPIC_ESTADO_RED, TOPIC_NOTIFICACIONES, TOPIC_ORDENES
 
 LOG = logging.getLogger("WM_Central")
@@ -47,9 +48,11 @@ class GestorRiegos:
     """Las decisiones se toman de una en una (RLock): una solicitud, un evento
     del Engine o una avería nunca se procesan a la vez para la misma estación."""
 
-    def __init__(self, registro, bd, publicar, reloj=time.monotonic):
+    def __init__(self, registro, bd, publicar, reloj=time.monotonic, auditoria=None):
         self.registro = registro
         self.bd = bd
+        # Sin auditoría propia (pruebas), solo la tabla de la BD, sin JSONL.
+        self.auditoria = auditoria or Auditoria(bd)
         self.publicar = publicar
         self.reloj = reloj
         self._lock = threading.RLock()
@@ -305,10 +308,7 @@ class GestorRiegos:
             return False
         LOG.warning("[%s] Claves revocadas: FUERA DE SERVICIO hasta una nueva autenticación",
                     ws_id, extra={"color": "rojo"})
-        try:
-            self.bd.insertar_auditoria("CENTRAL", "CLAVE_REVOCADA", "OK", origen_id=ws_id)
-        except (sqlite3.Error, ValueError) as error:
-            LOG.warning("No se pudo auditar la revocación de %s: %s", ws_id, error)
+        self.auditoria.registrar("CLAVE_REVOCADA", "OK", "CENTRAL", ws_id)
         return True
 
     def alerta_clima(self, ws_id, activa, detalle=None, origen="WM_W", ip=None):
@@ -342,11 +342,8 @@ class GestorRiegos:
                 LOG.info("[%s] Alerta climática cancelada%s", ws_id,
                          f": sigue FUERA DE SERVICIO ({sigue})" if sigue else "",
                          extra={"color": "verde"})
-            try:
-                self.bd.insertar_auditoria(origen, "ALERTA_CLIMA" if activa else "ALERTA_CANCELADA",
-                                           "OK", origen_id=ws_id, ip=ip, detalle=detalle or {})
-            except (sqlite3.Error, ValueError) as error:
-                LOG.warning("No se pudo auditar la alerta de %s: %s", ws_id, error)
+            self.auditoria.registrar("ALERTA_CLIMA" if activa else "ALERTA_CANCELADA", "OK",
+                                     origen, ws_id, ip, **(detalle or {}))
             return True
 
     def publicar_estado_red(self):

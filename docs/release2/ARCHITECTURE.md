@@ -351,6 +351,28 @@ Tabla nueva `auditoria (id, fecha, origen_tipo, origen_id, ip, accion, resultado
 `RIEGO_INICIADO`, `RIEGO_FINALIZADO`, `MENSAJE_RECHAZADO`, `API_OPERACION`,
 `ERROR`. La telemetría de cada segundo no se audita.
 
+Implementado en [#14](https://github.com/aggg15/Sistemas-Distribuidos/issues/14) (`common/auditoria.py`):
+
+- `Auditoria(bd, ruta_jsonl).registrar(accion, resultado, origen_tipo,
+  origen_id, ip, **detalle)`. Catálogo cerrado (`ACCIONES`), orígenes `WS`,
+  `FO`, `WM_W`, `REGISTRY`, `API`, `CENTRAL` y resultado `OK`/`KO`: un evento
+  fuera del catálogo se descarta con un aviso.
+- **Doble persistencia:** tabla `auditoria` (compartida con WM_Registry) y
+  `data/auditoria.jsonl` junto a la BD, una línea JSON por evento con el mismo
+  instante en los dos. Si falla una se guarda en la otra; si fallan las dos,
+  se avisa en el log y CENTRAL sigue: `registrar` nunca lanza excepciones.
+  Cada fallo se avisa al empezar y otra vez al resolverse.
+- **Filtro de secretos:** en el detalle se sustituye por `[OCULTO]` todo campo
+  cuyo nombre sea o contenga credencial, clave, token, hash, password,
+  authorization, api_key o appid, también dentro de diccionarios y listas, y
+  se borran `Bearer …` y `appid=…` de los textos. Los textos se acotan a 500
+  caracteres.
+- **Consulta con filtros:** `Auditoria.consultar(desde, hasta, accion, ws_id,
+  limite)` y `scripts/gestionar_bd.py auditoria --accion AUTH_KO --ws WS-04
+  --desde 2026-12-01`, con las fechas en hora de Madrid.
+- CENTRAL, el gestor de riegos y API_Central auditan ya a través de este
+  módulo; instrumentar el resto de eventos es [#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18).
+
 ## 4. Decisiones técnicas
 
 Cada decisión indica alternativas, recomendación, ventajas e inconvenientes,

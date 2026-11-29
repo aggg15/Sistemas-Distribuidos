@@ -319,6 +319,24 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issue #14 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #14».
+
+**Resultado:**
+
+- `common/auditoria.py`: catálogo cerrado de acciones y orígenes, filtro de
+  secretos (por nombre de campo y en textos), escritura en SQLite y en
+  `data/auditoria.jsonl` con tolerancia a fallos de cada una y consulta con
+  filtros.
+- Los seis puntos que ya auditaban (CENTRAL, gestor de riegos y API_Central)
+  pasan a usar el módulo. `gestionar_bd.py auditoria` admite `--accion`,
+  `--ws` y `--desde`.
+- `tests/test_auditoria.py` (11 pruebas): doble escritura, secretos, BD
+  bloqueada, fichero no escribible, los dos a la vez y filtros.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)
