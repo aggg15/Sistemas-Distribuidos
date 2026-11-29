@@ -277,6 +277,25 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issue #21 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #21».
+
+**Resultado:**
+
+- `WM_W/WM_W.py`: ciclo cada 4 s en un hilo, una consulta por ciudad, regla de
+  alerta (HELADA, NIEVE, LLUVIA), avisos a API_Central solo al cambiar (más un
+  reenvío cada 60 s), tolerancia a fallos de OpenWeather y de CENTRAL y
+  opción del menú «Ver últimas lecturas y alertas». Sin teclado (Docker sin
+  `-it`) funciona sin menú.
+- `scripts/wm_w.sh` y `scripts/wm_w.bat`; el `Dockerfile` copia `WM_W/`.
+- `tests/test_wm_w.py` (11 pruebas), dos de ellas con el cliente HTTP real
+  contra el servidor de API_Central de CENTRAL: la helada deja la estación
+  FUERA_SERVICIO por CLIMA y el buen tiempo la restaura; con un token erróneo
+  no cambia nada.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

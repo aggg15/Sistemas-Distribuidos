@@ -303,6 +303,29 @@ Implementado en [#17](https://github.com/aggg15/Sistemas-Distribuidos/issues/17)
   alerta: se guarda en la BD y la tendrá al conectarse (no se envía orden al
   Engine porque no hay Engine). Las lecturas de clima solo viven en memoria.
 
+WM_W, implementado en [#19](https://github.com/aggg15/Sistemas-Distribuidos/issues/19)–[#21](https://github.com/aggg15/Sistemas-Distribuidos/issues/21) (`WM_W/`, solo biblioteca estándar; `scripts/wm_w.sh|.bat IP_CENTRAL`):
+
+- **Ciclo cada 4 s** (`--intervalo`, `WM_W_INTERVALO`) con una consulta a
+  OpenWeather por ciudad distinta, aunque la compartan varias estaciones. La
+  temperatura llega en Kelvin (p. 8) y se pasa a °C.
+- **Regla:** HELADA si baja de 0 °C; NIEVE con `Snow`; LLUVIA con `Rain`,
+  `Drizzle` o `Thunderstorm`. Si no, se puede regar.
+- **Avisos a CENTRAL:** `PUT /clima/{ws_id}` en cada ciclo; `PUT`/`DELETE
+  /alertas/{ws_id}` solo cuando cambia el resultado y, además, se repite la
+  alerta cada 60 s por si CENTRAL se reinició. La primera lectura de cada
+  estación envía también `DELETE` si el clima es bueno, para limpiar una alerta
+  que quedara de otra ejecución. Quitar la ciudad a una estación cancela su
+  alerta.
+- **Fallos:** si OpenWeather no da datos de una ciudad (429, caída…) se
+  mantiene el último estado y no se cancela nada; si API_Central no responde,
+  se reintenta en el siguiente ciclo. Cada fallo se avisa una vez y otra al
+  resolverse. Con más de 60 consultas por minuto (más de 4 ciudades cada 4 s)
+  se avisa de que se supera el plan gratuito.
+- **Ciudades** en `data/localizaciones.json` (fuera de Git): se cambian por
+  menú o a mano y el siguiente ciclo ya las usa ([#20](https://github.com/aggg15/Sistemas-Distribuidos/issues/20)).
+  Secretos en variables de entorno o en `data/openweather.key` y
+  `data/wm_w.token`.
+
 ### 3.6 Esquema SQLite — [#1](https://github.com/aggg15/Sistemas-Distribuidos/issues/1), [#14](https://github.com/aggg15/Sistemas-Distribuidos/issues/14)
 
 Columnas nuevas de `estaciones` (añadidas con `ALTER TABLE` si faltan):
