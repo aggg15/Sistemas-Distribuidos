@@ -256,6 +256,28 @@ Implementado en [#15](https://github.com/aggg15/Sistemas-Distribuidos/issues/15)
 
 Se mantienen `GET /api/estado` y `POST /api/orden` de Release 1.
 
+Implementado en [#12](https://github.com/aggg15/Sistemas-Distribuidos/issues/12) (`WM_Central/api_central.py`, servido por el mismo
+servidor HTTP del panel, puerto `--http`/`WM_HTTP_PORT`, 8080 por defecto):
+
+| Ruta (GET) | Respuesta |
+|---|---|
+| `/api/v1/estado` | `{kafka: {conectado, broker}, estaciones: {DISPONIBLE: n, …}, total_estaciones, alertas_activas, riegos_en_curso}` |
+| `/api/v1/estaciones` | `{estaciones: [estación]}`: todas las de la BD, también las dadas de alta que nunca se han conectado (DESCONECTADA) |
+| `/api/v1/estaciones/{ws_id}` | `{ws_id, ubicacion, estado, motivo_fuera_servicio, conectada, averia, bloqueada, ultima_conexion, registro: {estado, fecha_alta, fecha_baja}, clave: {vigente, emitida, revocada}, incidencia, alerta_clima: {activa, detalle}, riego, volumen_total_l}` |
+| `/api/v1/operarios` | `{operarios: [{fo_id, nombre, ultima_actividad, total_riegos, riegos_en_curso: [{riego_id, ws_id}]}]}` |
+| `/api/v1/riegos?activos=1` | `{riegos: [riego]}` en curso; sin `activos` (o `0`), historial del más reciente al más antiguo (`limite`, 100 por defecto, máximo 1000) |
+| `/api/v1/riegos/{id}` | `{riego_id, ws_id, fo_id, origen, inicio, fin, duracion_s, volumen_l, motivo_fin, en_curso}` (+ `caudal_lpm` si está en curso) |
+| `/api/v1/eventos` | `{eventos: [{nivel, texto}]}`: últimos 100 mensajes de CENTRAL |
+
+- Errores siempre en JSON `{"error": "…"}`: 404 (ruta o recurso inexistente),
+  400 (parámetro no válido) y 405 (método aún no admitido en una ruta conocida;
+  las operaciones llegan con #16 y #17).
+- `Cache-Control: no-store` en todas las respuestas. Con `WM_API_CORS_ORIGIN`
+  se añade `Access-Control-Allow-Origin` y `OPTIONS` responde al *preflight*.
+- Las estaciones se leen con las columnas públicas de la BD: de la clave solo
+  sale si hay una vigente y cuándo se emitió; nunca la credencial ni la clave.
+- `panel_remoto.py` (panel en ECS) también reenvía las consultas `/api/v1/…`.
+
 ### 3.6 Esquema SQLite — [#1](https://github.com/aggg15/Sistemas-Distribuidos/issues/1), [#14](https://github.com/aggg15/Sistemas-Distribuidos/issues/14)
 
 Columnas nuevas de `estaciones` (añadidas con `ALTER TABLE` si faltan):

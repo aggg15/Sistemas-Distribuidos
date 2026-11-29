@@ -6,14 +6,21 @@ Usa solo la biblioteca estándar (http.server). Rutas:
   POST /api/orden    {"accion": "INICIAR"|"BLOQUEAR"|"ACTIVAR"|"REVOCAR",
                       "ws_id": "WS-04" o null para todas (REVOCAR exige una),
                       "duracion_s": 30}
+  GET  /api/v1/...   API_Central v1 (api_central.py)
+
+Con WM_API_CORS_ORIGIN se añade Access-Control-Allow-Origin a las respuestas
+(por ejemplo, para un Front servido desde otro origen sin proxy).
 """
 
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+import os
 from pathlib import Path
 import threading
+
+from api_central import PREFIJO, ApiCentral
 
 LOG = logging.getLogger("WM_Central")
 
@@ -69,10 +76,21 @@ def validar_orden(datos, estaciones):
     return accion, ws_id, duracion_s
 
 
-def crear_manejador(central, eventos):
+def crear_manejador(central, eventos, origen_cors=None):
+    api = ApiCentral(central, eventos)
+
     class ManejadorPanel(BaseHTTPRequestHandler):
+        def _es_api(self):
+            return self.path == PREFIJO or self.path.startswith(PREFIJO + "/")                 or self.path.startswith(PREFIJO + "?")
+
+        def _api(self):
+            codigo, datos = api.resolver(self.command, self.path)
+            self._json(codigo, datos)
+
         def do_GET(self):
-            if self.path == "/":
+            if self._es_api():
+                self._api()
+            elif self.path == "/":
                 self._responder(200, PAGINA.read_bytes(), "text/html; charset=utf-8")
             elif self.path == "/api/estado":
                 totales = central.bd.volumen_por_estacion()
@@ -85,7 +103,38 @@ def crear_manejador(central, eventos):
             else:
                 self._json(404, {"error": "No encontrado"})
 
+        def do_PUT(self):
+            self._sin_cuerpo_aun()
+
+        def do_DELETE(self):
+            self._sin_cuerpo_aun()
+
+        def _sin_cuerpo_aun(self):
+            # API_Central v1 solo consulta por ahora: el enrutador responde 405
+            # en rutas conocidas y 404 en el resto (operaciones: #16 y #17).
+            if self._es_api():
+                self._api()
+            else:
+                self._json(404, {"error": "No encontrado"})
+
+        def do_OPTIONS(self):
+            # Preflight CORS del navegador.
+            self.send_response(204)
+            self._cabeceras_cors()
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _cabeceras_cors(self):
+            if origen_cors:
+                self.send_header("Access-Control-Allow-Origin", origen_cors)
+                self.send_header("Vary", "Origin")
+
         def do_POST(self):
+            if self._es_api():
+                self._api()
+                return
             if self.path != "/api/orden":
                 self._json(404, {"error": "No encontrado"})
                 return
@@ -111,6 +160,7 @@ def crear_manejador(central, eventos):
             self.send_header("Content-Type", tipo)
             self.send_header("Content-Length", str(len(cuerpo)))
             self.send_header("Cache-Control", "no-store")
+            self._cabeceras_cors()
             self.end_headers()
             self.wfile.write(cuerpo)
 
@@ -121,6 +171,8 @@ def crear_manejador(central, eventos):
     return ManejadorPanel
 
 
-def crear_panel(central, eventos, host="0.0.0.0", puerto=8080):
+def crear_panel(central, eventos, host="0.0.0.0", puerto=8080, origen_cors=None):
     """Devuelve el servidor sin arrancar: servidor.serve_forever() en un hilo."""
-    return ThreadingHTTPServer((host, puerto), crear_manejador(central, eventos))
+    if origen_cors is None:
+        origen_cors = os.getenv("WM_API_CORS_ORIGIN") or None
+    return ThreadingHTTPServer((host, puerto), crear_manejador(central, eventos, origen_cors))

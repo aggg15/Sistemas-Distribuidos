@@ -2,7 +2,8 @@
 
 ECS Express solo publica HTTP, así que CENTRAL (sockets, Kafka y SQLite) corre
 en EC2. Este servidor sirve la misma página del panel y reenvía sus dos
-llamadas (/api/estado y /api/orden) al panel de esa CENTRAL.
+llamadas (/api/estado y /api/orden) al panel de esa CENTRAL, además de las
+consultas GET de API_Central v1 (/api/v1/...).
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,8 +24,8 @@ def crear_manejador(url_central):
         def do_GET(self):
             if self.path == "/":
                 self._responder(200, PAGINA.read_bytes(), "text/html; charset=utf-8")
-            elif self.path == "/api/estado":
-                self._reenviar()
+            elif self.path == "/api/estado" or self.path.startswith("/api/v1/"):
+                self._reenviar()  # API_Central v1 (consultas) también se reenvía
             else:
                 self._error(404, "No encontrado")
 

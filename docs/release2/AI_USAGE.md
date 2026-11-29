@@ -203,6 +203,24 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issue #12 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #12».
+
+**Resultado:**
+
+- `WM_Central/api_central.py`: enrutador por método y patrón de ruta sin
+  dependencias de HTTP, con los recursos de estado, estaciones, operarios,
+  riegos y eventos de la tabla de ARCHITECTURE.md §3.5. Une la BD (columnas
+  públicas) con el estado en memoria de CENTRAL.
+- `panel_web.py` sirve `/api/v1/…` además de las rutas de Release 1, con
+  errores en JSON, `no-store` y CORS opcional (`WM_API_CORS_ORIGIN`).
+  `panel_remoto.py` reenvía también estas consultas.
+- `tests/test_api_central.py` (8 pruebas), incluida una que comprueba que ni
+  la credencial, ni su hash, ni la clave aparecen en ninguna respuesta.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)
