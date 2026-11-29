@@ -278,6 +278,31 @@ servidor HTTP del panel, puerto `--http`/`WM_HTTP_PORT`, 8080 por defecto):
   sale si hay una vigente y cuándo se emitió; nunca la credencial ni la clave.
 - `panel_remoto.py` (panel en ECS) también reenvía las consultas `/api/v1/…`.
 
+Implementado en [#17](https://github.com/aggg15/Sistemas-Distribuidos/issues/17) (rutas de WM_W, cabecera `Authorization: Bearer <WM_W_TOKEN>`):
+
+| Ruta | Cuerpo | Respuesta |
+|---|---|---|
+| `PUT /api/v1/alertas/{ws_id}` | `{"motivo", "ciudad"?, "temperatura_c"?, "condicion"?}` | 200 con la estación (como `GET /estaciones/{ws_id}`) |
+| `DELETE /api/v1/alertas/{ws_id}` | — | 204, haya o no alerta |
+| `PUT /api/v1/clima/{ws_id}` | `{"ciudad"?, "temperatura_c"?, "condicion"?}` | 200 con la lectura y `recibida` |
+| `GET /api/v1/alertas` · `GET /api/v1/clima` | — | Alertas activas · últimas lecturas (públicas) |
+
+- **Idempotencia (D10):** repetir el `PUT` solo actualiza el detalle; no se
+  reenvía `PARADA_CLIMA` ni se audita otra vez. `DELETE` sin alerta no tiene
+  efectos. Ambos llaman a `GestorRiegos.alerta_clima` ([#15](https://github.com/aggg15/Sistemas-Distribuidos/issues/15)), que audita
+  `ALERTA_CLIMA`/`ALERTA_CANCELADA` con la IP de WM_W.
+- **Token:** CENTRAL lo lee de `WM_W_TOKEN` (en AWS, en el `.env` que usa
+  `docker-compose.yml`). Se compara con `hmac.compare_digest`. Sin token o con
+  uno erróneo: 401 y auditoría `AUTH_KO` (`origen_tipo` WM_W, motivo
+  `TOKEN_WM_W`). Si CENTRAL no tiene `WM_W_TOKEN`, estas rutas responden 503 y
+  avisa al arrancar; el resto de la API funciona igual.
+- **Validación:** solo se aceptan esos campos; textos de 1 a 100 caracteres y
+  `temperatura_c` numérica entre −100 y 100. Errores 400, estación inexistente
+  404 y cuerpo JSON no válido 400.
+- Una estación dada de alta que aún no se ha conectado también admite la
+  alerta: se guarda en la BD y la tendrá al conectarse (no se envía orden al
+  Engine porque no hay Engine). Las lecturas de clima solo viven en memoria.
+
 ### 3.6 Esquema SQLite — [#1](https://github.com/aggg15/Sistemas-Distribuidos/issues/1), [#14](https://github.com/aggg15/Sistemas-Distribuidos/issues/14)
 
 Columnas nuevas de `estaciones` (añadidas con `ALTER TABLE` si faltan):

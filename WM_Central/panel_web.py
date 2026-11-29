@@ -76,15 +76,35 @@ def validar_orden(datos, estaciones):
     return accion, ws_id, duracion_s
 
 
-def crear_manejador(central, eventos, origen_cors=None):
-    api = ApiCentral(central, eventos)
+def crear_manejador(central, eventos, origen_cors=None, token_wm_w=None):
+    api = ApiCentral(central, eventos, token_wm_w=token_wm_w)
 
     class ManejadorPanel(BaseHTTPRequestHandler):
         def _es_api(self):
-            return self.path == PREFIJO or self.path.startswith(PREFIJO + "/")                 or self.path.startswith(PREFIJO + "?")
+            return (self.path == PREFIJO or self.path.startswith(PREFIJO + "/")
+                    or self.path.startswith(PREFIJO + "?"))
 
         def _api(self):
-            codigo, datos = api.resolver(self.command, self.path)
+            cuerpo = None
+            if self.command in ("PUT", "POST"):
+                try:
+                    longitud = int(self.headers.get("Content-Length", 0))
+                    if longitud > MAX_CUERPO:
+                        raise ValueError
+                    texto = self.rfile.read(longitud) if longitud > 0 else b""
+                    cuerpo = json.loads(texto.decode("utf-8")) if texto else None
+                except ValueError:  # incluye JSON mal formado y UTF-8 no válido
+                    self._json(400, {"error": "Cuerpo JSON no válido o demasiado grande"})
+                    return
+            codigo, datos = api.resolver(self.command, self.path, cuerpo,
+                                         self.headers.get("Authorization"),
+                                         self.client_address[0])
+            if codigo == 204:
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store")
+                self._cabeceras_cors()
+                self.end_headers()
+                return
             self._json(codigo, datos)
 
         def do_GET(self):
@@ -104,14 +124,13 @@ def crear_manejador(central, eventos, origen_cors=None):
                 self._json(404, {"error": "No encontrado"})
 
         def do_PUT(self):
-            self._sin_cuerpo_aun()
+            self._solo_api()
 
         def do_DELETE(self):
-            self._sin_cuerpo_aun()
+            self._solo_api()
 
-        def _sin_cuerpo_aun(self):
-            # API_Central v1 solo consulta por ahora: el enrutador responde 405
-            # en rutas conocidas y 404 en el resto (operaciones: #16 y #17).
+        def _solo_api(self):
+            # PUT y DELETE solo existen en API_Central v1.
             if self._es_api():
                 self._api()
             else:
@@ -171,8 +190,16 @@ def crear_manejador(central, eventos, origen_cors=None):
     return ManejadorPanel
 
 
-def crear_panel(central, eventos, host="0.0.0.0", puerto=8080, origen_cors=None):
-    """Devuelve el servidor sin arrancar: servidor.serve_forever() en un hilo."""
+def crear_panel(central, eventos, host="0.0.0.0", puerto=8080, origen_cors=None,
+                token_wm_w=None):
+    """Devuelve el servidor sin arrancar: servidor.serve_forever() en un hilo.
+
+    token_wm_w: token que debe presentar WM_W (por defecto, WM_W_TOKEN). Sin él,
+    las rutas de WM_W responden 503 y el resto de la API funciona igual.
+    """
     if origen_cors is None:
         origen_cors = os.getenv("WM_API_CORS_ORIGIN") or None
-    return ThreadingHTTPServer((host, puerto), crear_manejador(central, eventos, origen_cors))
+    if token_wm_w is None:
+        token_wm_w = os.getenv("WM_W_TOKEN") or None
+    return ThreadingHTTPServer((host, puerto),
+                               crear_manejador(central, eventos, origen_cors, token_wm_w))

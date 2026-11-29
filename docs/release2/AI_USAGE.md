@@ -221,6 +221,26 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issue #17 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #17».
+
+**Resultado:**
+
+- Rutas de WM_W en API_Central: `PUT`/`DELETE /alertas/{ws_id}` (idempotentes,
+  llaman a `GestorRiegos.alerta_clima`), `PUT /clima/{ws_id}` y las consultas
+  `GET /alertas` y `GET /clima`. El enrutador distingue ahora el método (405
+  si la ruta existe con otro).
+- Autenticación con `Authorization: Bearer <WM_W_TOKEN>` y `hmac.compare_digest`;
+  los rechazos se auditan como `AUTH_KO` con la IP. Validación estricta del
+  cuerpo.
+- Una alerta para una estación que aún no se ha conectado se guarda en la BD.
+- `docker-compose.yml` pasa a CENTRAL `WM_W_TOKEN`, `WM_API_CORS_ORIGIN` y
+  `WM_SIN_SEGURIDAD`, que antes no llegaba al contenedor.
+- 7 pruebas nuevas en `tests/test_api_central.py`.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

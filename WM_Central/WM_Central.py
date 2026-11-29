@@ -293,9 +293,17 @@ class RegistroConexiones:
         en cada lectura y solo se actualiza el detalle)."""
         with self._lock:
             estacion = self._estaciones.get(ws_id)
-            if estacion is None:
-                return None
             detalle = detalle if activa else None
+            if estacion is None:
+                # Dada de alta en el Registry pero aún no conectada desde que
+                # arrancó CENTRAL: se guarda en la BD y se cargará al conectar.
+                fila = self.bd.obtener_estacion(ws_id)
+                if fila is None:
+                    return None
+                anterior, detalle_anterior = _alerta_de(fila)
+                if (anterior, detalle_anterior) != (activa, detalle):
+                    self.bd.guardar_alerta_clima(ws_id, activa, detalle)
+                return anterior != activa
             cambia = estacion.alerta_clima != activa
             if cambia or estacion.alerta_detalle != detalle:
                 self.bd.guardar_alerta_clima(ws_id, activa, detalle)
@@ -665,6 +673,8 @@ class CentralTCP:
         panel = crear_panel(self, eventos, puerto=self.puerto_http)
         threading.Thread(target=panel.serve_forever, daemon=True).start()
         LOG.info("Panel web en http://localhost:%s", panel.server_address[1])
+        if not os.getenv("WM_W_TOKEN"):
+            LOG.warning("Sin WM_W_TOKEN: las rutas de WM_W de API_Central responderán 503")
         return panel, eventos
 
     def servir(self):

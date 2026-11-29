@@ -311,13 +311,13 @@ class GestorRiegos:
             LOG.warning("No se pudo auditar la revocación de %s: %s", ws_id, error)
         return True
 
-    def alerta_clima(self, ws_id, activa, detalle=None, origen="WM_W"):
+    def alerta_clima(self, ws_id, activa, detalle=None, origen="WM_W", ip=None):
         """Alerta climática de WM_W (enunciado, p. 5, viñetas 3 y 4).
 
         A diferencia de BLOQUEAR, no se llama a interrumpir: el riego en curso
         termina con normalidad y la estación queda FUERA_SERVICIO después.
         Al cancelarla vuelve a DISPONIBLE salvo que siga bloqueada o revocada.
-        Devuelve False si la estación no existe.
+        Devuelve False si la estación no existe. ip: la de WM_W, para la auditoría.
         """
         with self._lock:
             cambia = self.registro.alerta_clima(ws_id, activa, detalle)
@@ -326,9 +326,11 @@ class GestorRiegos:
                 return False
             if not cambia:
                 return True  # WM_W repite la alerta en cada lectura: no se avisa otra vez
-            tipo = "PARADA_CLIMA" if activa else "REANUDAR_CLIMA"
-            self.publicar(TOPIC_ORDENES, {"tipo": tipo, "ws_id": ws_id,
-                                          "detalle": detalle if activa else None}, ws_id)
+            if self.registro.estado().get(ws_id, {}).get("conectada"):
+                # Desconectada no hay Engine que avisar: CENTRAL ya deniega los riegos.
+                tipo = "PARADA_CLIMA" if activa else "REANUDAR_CLIMA"
+                self.publicar(TOPIC_ORDENES, {"tipo": tipo, "ws_id": ws_id,
+                                              "detalle": detalle if activa else None}, ws_id)
             if activa:
                 continua = (" (el riego en curso termina con normalidad)"
                             if self.registro.riego_de(ws_id) is not None else "")
@@ -342,7 +344,7 @@ class GestorRiegos:
                          extra={"color": "verde"})
             try:
                 self.bd.insertar_auditoria(origen, "ALERTA_CLIMA" if activa else "ALERTA_CANCELADA",
-                                           "OK", origen_id=ws_id, detalle=detalle or {})
+                                           "OK", origen_id=ws_id, ip=ip, detalle=detalle or {})
             except (sqlite3.Error, ValueError) as error:
                 LOG.warning("No se pudo auditar la alerta de %s: %s", ws_id, error)
             return True

@@ -5,7 +5,7 @@ el estado en memoria: sesiones, salud y riegos en curso. No depende de HTTP:
 resolver() recibe método, ruta y parámetros y devuelve (código, JSON). El
 servidor (panel_web.py) solo traduce peticiones y respuestas.
 
-Rutas (prefijo /api/v1, todas GET y públicas):
+Rutas (prefijo /api/v1). Consultas GET públicas (#12):
   /estado                 resumen: Kafka, estaciones por estado, alertas, riegos
   /estaciones             todas las estaciones dadas de alta en algún momento
   /estaciones/{ws_id}     una estación
@@ -13,17 +13,31 @@ Rutas (prefijo /api/v1, todas GET y públicas):
   /riegos?activos=1       riegos en curso (sin el parámetro: historial)
   /riegos/{id}            un riego
   /eventos                últimos mensajes de CENTRAL
+  /alertas · /clima       alertas activas y últimas lecturas de WM_W
+
+WM_W (#17), con «Authorization: Bearer <WM_W_TOKEN>»:
+  PUT    /alertas/{ws_id}  {"motivo", "ciudad", "temperatura_c", "condicion"}
+  DELETE /alertas/{ws_id}  cancela la alerta (204, también si no había)
+  PUT    /clima/{ws_id}    lectura informativa para el Front (en memoria)
 
 Nunca se devuelven credenciales ni claves: las estaciones se leen con las
 columnas públicas de la BD (solo «tiene clave sí/no» y la fecha de emisión).
 """
 
+from datetime import datetime, timezone
+import hmac
+import logging
 import re
+import sqlite3
+import threading
 import urllib.parse
+
+LOG = logging.getLogger("WM_Central")
 
 PREFIJO = "/api/v1"
 LIMITE_HISTORIAL = 100
 ESTADOS = ("DISPONIBLE", "REGANDO", "FUGA", "FUERA_SERVICIO", "DESCONECTADA")
+MAX_TEXTO = 100  # longitud máxima de cada campo de texto que envía WM_W
 
 
 class ErrorApi(Exception):
@@ -33,44 +47,89 @@ class ErrorApi(Exception):
         self.texto = texto
 
 
+class Peticion:
+    """Lo que una ruta necesita de la petición HTTP, sin depender del servidor."""
+
+    def __init__(self, parametros=None, cuerpo=None, autorizacion=None, ip=None):
+        self.parametros = parametros or {}
+        self.cuerpo = cuerpo
+        self.autorizacion = autorizacion
+        self.ip = ip
+
+
 class ApiCentral:
-    def __init__(self, central, eventos=None):
+    def __init__(self, central, eventos=None, token_wm_w=None):
         self.central = central
         self.eventos = eventos
-        # (patrón de la ruta, función). El patrón captura los parámetros.
+        self.token_wm_w = token_wm_w
+        self._clima = {}  # ws_id -> última lectura de WM_W (solo informativa)
+        self._lock_clima = threading.Lock()
+        # (método, patrón de la ruta, función). El patrón captura los parámetros.
         self._rutas = [
-            (r"/estado", self.estado),
-            (r"/estaciones", self.estaciones),
-            (r"/estaciones/([^/]+)", self.estacion),
-            (r"/operarios", self.operarios),
-            (r"/riegos", self.riegos),
-            (r"/riegos/([^/]+)", self.riego),
-            (r"/eventos", self.listar_eventos),
+            ("GET", r"/estado", self.estado),
+            ("GET", r"/estaciones", self.estaciones),
+            ("GET", r"/estaciones/([^/]+)", self.estacion),
+            ("GET", r"/operarios", self.operarios),
+            ("GET", r"/riegos", self.riegos),
+            ("GET", r"/riegos/([^/]+)", self.riego),
+            ("GET", r"/eventos", self.listar_eventos),
+            ("GET", r"/alertas", self.alertas),
+            ("PUT", r"/alertas/([^/]+)", self.activar_alerta),
+            ("DELETE", r"/alertas/([^/]+)", self.cancelar_alerta),
+            ("GET", r"/clima", self.clima),
+            ("PUT", r"/clima/([^/]+)", self.guardar_clima),
         ]
 
     # --- Enrutado -----------------------------------------------------------
 
-    def resolver(self, metodo, ruta_completa):
-        """Devuelve (código HTTP, datos JSON). ruta_completa incluye la query."""
+    def resolver(self, metodo, ruta_completa, cuerpo=None, autorizacion=None, ip=None):
+        """Devuelve (código HTTP, datos JSON o None si no hay cuerpo).
+
+        ruta_completa incluye la query; cuerpo es el JSON ya decodificado.
+        """
         partes = urllib.parse.urlsplit(ruta_completa)
         ruta = partes.path.rstrip("/") or "/"
         if not ruta.startswith(PREFIJO):
             return 404, {"error": "No encontrado"}
         ruta = ruta[len(PREFIJO):]
-        parametros = urllib.parse.parse_qs(partes.query)
-        for patron, funcion in self._rutas:
+        peticion = Peticion(urllib.parse.parse_qs(partes.query), cuerpo, autorizacion, ip)
+        existe = False
+        for metodo_ruta, patron, funcion in self._rutas:
             coincide = re.fullmatch(patron, ruta)
             if coincide is None:
                 continue
-            if metodo != "GET":
-                # Las operaciones (PUT/POST/DELETE) llegarán con #16 y #17.
-                return 405, {"error": f"Método {metodo} no permitido en {PREFIJO}{ruta}"}
+            existe = True
+            if metodo_ruta != metodo:
+                continue
             argumentos = [urllib.parse.unquote(valor) for valor in coincide.groups()]
             try:
-                return 200, funcion(parametros, *argumentos)
+                resultado = funcion(peticion, *argumentos)
             except ErrorApi as error:
                 return error.codigo, {"error": error.texto}
+            return (204, None) if resultado is None else (200, resultado)
+        if existe:
+            return 405, {"error": f"Método {metodo} no permitido en {PREFIJO}{ruta}"}
         return 404, {"error": "No encontrado"}
+
+    # --- Autenticación de WM_W ----------------------------------------------
+
+    def _exigir_wm_w(self, peticion):
+        if not self.token_wm_w:
+            raise ErrorApi(503, "API de WM_W desactivada: CENTRAL no tiene WM_W_TOKEN")
+        esquema, _, token = (peticion.autorizacion or "").partition(" ")
+        # compare_digest tarda lo mismo acierte o no: no da pistas del token.
+        if esquema != "Bearer" or not hmac.compare_digest(token.encode(),
+                                                          self.token_wm_w.encode()):
+            LOG.warning("Petición de WM_W rechazada: token no válido (IP %s)", peticion.ip)
+            self._auditar("AUTH_KO", "KO", None, peticion.ip, {"motivo": "TOKEN_WM_W"})
+            raise ErrorApi(401, "Token de WM_W no válido")
+
+    def _auditar(self, accion, resultado, ws_id, ip, detalle):
+        try:
+            self.central.bd.insertar_auditoria("WM_W", accion, resultado, origen_id=ws_id,
+                                               ip=ip, detalle=detalle)
+        except (sqlite3.Error, ValueError) as error:
+            LOG.warning("No se pudo auditar %s: %s", accion, error)
 
     # --- Estaciones ---------------------------------------------------------
 
@@ -106,16 +165,16 @@ class ApiCentral:
             })
         return resultado
 
-    def estaciones(self, _parametros):
+    def estaciones(self, _peticion):
         return {"estaciones": self._estaciones()}
 
-    def estacion(self, _parametros, ws_id):
+    def estacion(self, _peticion, ws_id):
         for estacion in self._estaciones():
             if estacion["ws_id"] == ws_id:
                 return estacion
         raise ErrorApi(404, "La estación no existe")
 
-    def estado(self, _parametros):
+    def estado(self, _peticion):
         estaciones = self._estaciones()
         return {
             "kafka": {"conectado": self.central.productor is not None,
@@ -129,7 +188,7 @@ class ApiCentral:
 
     # --- Operarios ----------------------------------------------------------
 
-    def operarios(self, _parametros):
+    def operarios(self, _peticion):
         en_curso = {}
         for estacion in self._estaciones():
             riego = estacion["riego"]
@@ -168,7 +227,8 @@ class ApiCentral:
                          duracion_s=vivo["segundos"])
         return datos
 
-    def riegos(self, parametros):
+    def riegos(self, peticion):
+        parametros = peticion.parametros
         activos = parametros.get("activos", ["0"])[-1]
         if activos not in ("0", "1"):
             raise ErrorApi(400, "activos debe ser 0 o 1")
@@ -187,7 +247,7 @@ class ApiCentral:
         filas = sorted(filas, key=lambda f: f["id"], reverse=True)[:limite]
         return {"riegos": [self._riego(f, en_curso.get(f["id"])) for f in filas]}
 
-    def riego(self, _parametros, riego_id):
+    def riego(self, _peticion, riego_id):
         try:
             fila = self.central.bd.obtener_riego(int(riego_id))
         except ValueError:
@@ -198,5 +258,68 @@ class ApiCentral:
 
     # --- Eventos ------------------------------------------------------------
 
-    def listar_eventos(self, _parametros):
+    def listar_eventos(self, _peticion):
         return {"eventos": self.eventos.ultimos() if self.eventos is not None else []}
+
+    # --- Clima y alertas (WM_W, Issue #17) -----------------------------------
+
+    def _existe(self, ws_id):
+        if self.central.bd.obtener_estacion(ws_id) is None:
+            raise ErrorApi(404, "La estación no existe")
+
+    @staticmethod
+    def _lectura(cuerpo, obligatorios=()):
+        """Valida el JSON de WM_W: solo campos conocidos, textos cortos y números."""
+        if not isinstance(cuerpo, dict):
+            raise ErrorApi(400, "Se esperaba un objeto JSON")
+        datos = {}
+        for campo in ("motivo", "ciudad", "condicion"):
+            valor = cuerpo.get(campo)
+            if valor is None:
+                continue
+            if not isinstance(valor, str) or not 0 < len(valor) <= MAX_TEXTO:
+                raise ErrorApi(400, f"{campo} debe ser un texto de 1 a {MAX_TEXTO} caracteres")
+            datos[campo] = valor
+        temperatura = cuerpo.get("temperatura_c")
+        if temperatura is not None:
+            if (isinstance(temperatura, bool) or not isinstance(temperatura, (int, float))
+                    or not -100 <= temperatura <= 100):
+                raise ErrorApi(400, "temperatura_c debe ser un número entre -100 y 100")
+            datos["temperatura_c"] = temperatura
+        for campo in obligatorios:
+            if campo not in datos:
+                raise ErrorApi(400, f"Falta {campo}")
+        return datos
+
+    def activar_alerta(self, peticion, ws_id):
+        self._exigir_wm_w(peticion)
+        detalle = self._lectura(peticion.cuerpo, obligatorios=("motivo",))
+        self._existe(ws_id)
+        # Idempotente: si ya estaba activa solo se actualiza el detalle (#15).
+        self.central.gestor.alerta_clima(ws_id, True, detalle, ip=peticion.ip)
+        return self.estacion(peticion, ws_id)
+
+    def cancelar_alerta(self, peticion, ws_id):
+        self._exigir_wm_w(peticion)
+        self._existe(ws_id)
+        self.central.gestor.alerta_clima(ws_id, False, ip=peticion.ip)
+        return None  # 204, haya o no alerta
+
+    def alertas(self, _peticion):
+        return {"alertas": [{"ws_id": e["ws_id"], "ubicacion": e["ubicacion"],
+                             "estado": e["estado"], "detalle": e["alerta_clima"]["detalle"]}
+                            for e in self._estaciones() if e["alerta_clima"]["activa"]]}
+
+    def guardar_clima(self, peticion, ws_id):
+        self._exigir_wm_w(peticion)
+        lectura = self._lectura(peticion.cuerpo)
+        self._existe(ws_id)
+        lectura["recibida"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock_clima:
+            self._clima[ws_id] = lectura
+        return {"ws_id": ws_id, **lectura}
+
+    def clima(self, _peticion):
+        with self._lock_clima:
+            return {"clima": [{"ws_id": ws_id, **lectura}
+                              for ws_id, lectura in sorted(self._clima.items())]}

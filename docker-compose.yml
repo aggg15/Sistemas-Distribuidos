@@ -29,6 +29,11 @@ services:
       #   python scripts/generar_certificados.py IP_PUBLICA
       # WM_SIN_TLS=1 los deja en claro (solo pruebas, como en Release 1).
       WM_SIN_TLS: ${WM_SIN_TLS:-}
+      # WM_SIN_SEGURIDAD=1: modo Release 1 sin credenciales ni cifrado (pruebas).
+      WM_SIN_SEGURIDAD: ${WM_SIN_SEGURIDAD:-}
+      # Token que debe presentar WM_W en API_Central (en el .env, nunca en Git).
+      WM_W_TOKEN: ${WM_W_TOKEN:-}
+      WM_API_CORS_ORIGIN: ${WM_API_CORS_ORIGIN:-}
     volumes:
       - wm-datos:/app/data
       - ./certs:/app/certs:ro
