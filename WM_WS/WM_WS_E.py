@@ -32,12 +32,22 @@ from common.kafka_utils import (  # noqa: E402
     TOPIC_ESTADO_RED, TOPIC_EVENTOS_WS, TOPIC_ORDENES, TOPIC_PETICIONES,
     crear_consumidor, crear_productor, enviar, es_atrasado, fin_inicial)
 from common.latido import MENSAJE_CAIDA, LatidoCentral  # noqa: E402
+from common.seguridad import MensajeNoValido, cifrar  # noqa: E402
 from common.protocolo import Canal, ConexionCerrada, ErrorProtocolo  # noqa: E402
 
 LOG = logging.getLogger("WM_WS_E")
 
 CAUDAL_MIN_LPM = 10.0
 CAUDAL_MAX_LPM = 20.0
+
+
+def clave_valida(clave):
+    """True si es una clave Fernet: se prueba a cifrar un mensaje vacío."""
+    try:
+        cifrar(clave, {})
+        return True
+    except MensajeNoValido:
+        return False
 
 
 @dataclass
@@ -71,6 +81,9 @@ class EstacionSimulada:
         self.averia = False
         self.bloqueada = False
         self.riego = None
+        # Clave simétrica que CENTRAL dio al Monitor (Release 2). Solo en memoria:
+        # nunca se escribe en disco ni en los mensajes de la consola.
+        self.clave = None
         self._pendientes = []  # RIEGO_FINALIZADO que Kafka aún no ha confirmado
         self._ruta = None
         self._lock = threading.Lock()
@@ -94,6 +107,20 @@ class EstacionSimulada:
         if texto == "CHECK":
             self._monitor_presente()
             return "KO" if self.averia else "OK"
+        if campos[0] == "CLAVE" and len(campos) == 2 and campos[1]:
+            if not clave_valida(campos[1]):
+                LOG.warning("El Monitor ha enviado una clave de cifrado no válida")
+                return "KO#Clave no valida"
+            with self._lock:
+                self.clave = campos[1]
+            LOG.info("Clave de cifrado recibida del Monitor", extra={"color": "verde"})
+            return "OK"
+        if texto == "REVOCADA":
+            with self._lock:
+                self.clave = None
+            LOG.warning("Clave de cifrado revocada: hace falta una nueva autenticación",
+                        extra={"color": "rojo"})
+            return "OK"
         return "KO#Operacion desconocida"
 
     def _monitor_presente(self):
@@ -332,7 +359,8 @@ class EstacionSimulada:
                           f"{r.volumen_l:.2f} L, {r.segundos}/{r.duracion_s} s")
             else:
                 estado = "EN REPOSO"
-            return f"{self.ws_id}: {estado}"
+            cifrado = "con clave de cifrado" if self.clave else "sin clave de cifrado"
+            return f"{self.ws_id}: {estado} · {cifrado}"
 
 
 class Engine:

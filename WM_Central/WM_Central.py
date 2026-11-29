@@ -1,6 +1,7 @@
 """WM_Central: sesiones TCP de monitores, SQLite y ciclo de riego por Kafka."""
 
 import argparse
+from datetime import datetime, timezone
 from dataclasses import dataclass
 import logging
 import os
@@ -20,7 +21,8 @@ from common import consola  # noqa: E402
 from common.base_datos import BaseDatos, RUTA_BD  # noqa: E402
 from common.configuracion import campo_valido, entero_positivo, positivo, puerto  # noqa: E402
 from common.protocolo import Canal, ConexionCerrada, ErrorProtocolo, NACK  # noqa: E402
-from common.seguridad import contexto_tls_servidor  # noqa: E402
+from common.seguridad import (  # noqa: E402
+    contexto_tls_servidor, generar_clave, verificar_credencial)
 from common.topics import TOPIC_EVENTOS_WS, TOPIC_PETICIONES  # noqa: E402
 from gestor_riegos import GestorRiegos  # noqa: E402
 from panel_remoto import crear_panel_remoto  # noqa: E402
@@ -89,6 +91,47 @@ class RegistroConexiones:
                 riego=anterior.riego if anterior is not None else None,
             )
             return None
+
+    def autenticar(self, ws_id, credencial, sesion, caducidad_s=None):
+        """Autentica una estación con la credencial que le dio WM_Registry.
+
+        Devuelve (motivo, clave, nueva): motivo es None si se acepta, y clave la
+        clave simétrica de la estación. Es única por estación: se reutiliza la
+        vigente (un Monitor que se reconecta sigue cifrando con la misma) y solo
+        se crea una nueva si no hay (primera vez o tras revocarla).
+        """
+        fila = self.bd.obtener_estacion(ws_id, secretos=True)
+        if fila is None:
+            return "WS_NO_REGISTRADA", None, False
+        if fila["estado_registro"] != "ALTA":
+            return "WS_DADA_DE_BAJA", None, False
+        # PBKDF2 es lento a propósito (~0,2 s): se comprueba fuera del lock para
+        # no frenar al resto de estaciones.
+        if not verificar_credencial(credencial, fila["credencial_hash"]):
+            return "CREDENCIAL_INVALIDA", None, False
+        if caducidad_s is not None and credencial_caducada(fila["fecha_alta"], caducidad_s):
+            return "CREDENCIAL_CADUCADA", None, False
+        with self._lock:
+            anterior = self._estaciones.get(ws_id)
+            if anterior is not None and anterior.sesion is not None:
+                return "ID_EN_USO", None, False
+            # Se vuelve a leer: la clave pudo revocarse mientras se verificaba.
+            actual = self.bd.obtener_estacion(ws_id, secretos=True)
+            clave = actual["clave_cifrado"] if actual is not None else None
+            nueva = clave is None
+            if nueva:
+                clave = generar_clave()
+                if not self.bd.guardar_clave(ws_id, clave):
+                    return "WS_DADA_DE_BAJA", None, False
+            fila = self.bd.conectar_estacion(ws_id, actual["ubicacion"])
+            if fila is None:
+                return "WS_DADA_DE_BAJA", None, False
+            self._estaciones[ws_id] = Estacion(
+                fila["ubicacion"], sesion, bloqueada=bool(fila["bloqueada"]),
+                ultima_conexion=fila["ultima_conexion"],
+                riego=anterior.riego if anterior is not None else None,
+            )
+            return None, clave, nueva
 
     def desconectar(self, ws_id, sesion):
         with self._lock:
@@ -163,11 +206,63 @@ class RegistroConexiones:
             return True
 
 
+def credencial_caducada(fecha_alta, caducidad_s, ahora=None):
+    """True si la credencial se emitió hace más de caducidad_s segundos.
+
+    La guía de corrección pide credenciales «caducables»: al caducar, el Monitor
+    debe darse de baja y de alta de nuevo en WM_Registry para obtener otra.
+    """
+    if not fecha_alta:
+        return False
+    try:
+        emitida = datetime.fromisoformat(fecha_alta)
+    except ValueError:
+        return True  # fecha ilegible: no se puede comprobar, se trata como caducada
+    if emitida.tzinfo is None:
+        emitida = emitida.replace(tzinfo=timezone.utc)
+    ahora = ahora or datetime.now(timezone.utc)
+    return (ahora - emitida).total_seconds() > caducidad_s
+
+
 class SesionMonitor:
-    def __init__(self, registro, gestor=None):
+    def __init__(self, registro, gestor=None, ip=None, exigir_autenticacion=False,
+                 caducidad_s=None):
         self.registro = registro
         self.gestor = gestor
+        self.ip = ip
+        # Release 2: solo AUTENTICAR con la credencial del Registry. Sin ello
+        # (pruebas y --sin-seguridad) se admite también el REGISTRO de Release 1.
+        self.exigir_autenticacion = exigir_autenticacion
+        self.caducidad_s = caducidad_s
         self.ws_id = None
+
+    def _auditar(self, accion, resultado, ws_id, detalle=None):
+        try:
+            self.registro.bd.insertar_auditoria("WS", accion, resultado, origen_id=ws_id,
+                                                ip=self.ip, detalle=detalle or {})
+        except (sqlite3.Error, ValueError) as error:
+            LOG.warning("No se pudo auditar %s de %s: %s", accion, ws_id, error)
+
+    def _autenticar(self, ws_id, credencial):
+        if not campo_valido(ws_id) or not credencial:
+            return "KO#ID o credencial no validos"
+        try:
+            motivo, clave, nueva = self.registro.autenticar(ws_id, credencial, self,
+                                                            self.caducidad_s)
+        except sqlite3.Error:
+            LOG.exception("No se pudo autenticar a %s", ws_id)
+            return "KO#ERROR_BD"
+        if motivo is not None:
+            LOG.warning("Autenticación denegada: %s desde %s (%s)", ws_id, self.ip, motivo)
+            self._auditar("AUTH_KO", "KO", ws_id, {"motivo": motivo})
+            return f"KO#{motivo}"
+        self.ws_id = ws_id
+        LOG.info("Monitor autenticado: %s desde %s", ws_id, self.ip, extra={"color": "verde"})
+        self._auditar("AUTH_OK", "OK", ws_id)
+        if nueva:
+            # La clave nunca se registra: solo que se ha emitido.
+            self._auditar("CLAVE_EMITIDA", "OK", ws_id)
+        return f"OK#{ws_id}#{clave}"
 
     def _interrumpir_riego(self, motivo):
         # En otro hilo: publicar en Kafka puede tardar y este hilo debe
@@ -180,6 +275,15 @@ class SesionMonitor:
         campos = mensaje.split("#")
         operacion = campos[0]
         if self.ws_id is None:
+            if operacion == "AUTENTICAR" and len(campos) == 3:
+                return self._autenticar(*campos[1:])
+            if self.exigir_autenticacion:
+                if operacion == "REGISTRO":
+                    LOG.warning("Registro sin credencial rechazado desde %s", self.ip)
+                    self._auditar("AUTH_KO", "KO", campos[1] if len(campos) > 1 else None,
+                                  {"motivo": "AUTENTICACION_REQUERIDA"})
+                    return "KO#AUTENTICACION_REQUERIDA"
+                return "KO#Primero debe enviar AUTENTICAR con ID y credencial"
             if operacion != "REGISTRO" or len(campos) != 3:
                 return "KO#Primero debe enviar REGISTRO con ID y ubicacion"
             ws_id, ubicacion = campos[1:]
@@ -221,11 +325,16 @@ class SesionMonitor:
 class CentralTCP:
     def __init__(self, host="0.0.0.0", puerto_escucha=9999, timeout=6.0,
                  max_conexiones=64, ruta_bd=RUTA_BD, servidor_kafka=None,
-                 puerto_http=None, contexto_tls=None):
+                 puerto_http=None, contexto_tls=None, exigir_autenticacion=False,
+                 caducidad_credencial_s=None):
         self.host = host
         # Con contexto TLS, todo el protocolo con los Monitores viaja cifrado
         # (ARCHITECTURE.md D2). Sin él, sockets en claro como en Release 1.
         self.contexto_tls = contexto_tls
+        # Release 2: los Monitores se autentican con la credencial del Registry.
+        # False solo en pruebas y con --sin-seguridad (REGISTRO de Release 1).
+        self.exigir_autenticacion = exigir_autenticacion
+        self.caducidad_credencial_s = caducidad_credencial_s
         self.puerto = puerto_escucha
         self.puerto_http = puerto_http
         self.timeout = timeout
@@ -350,7 +459,10 @@ class CentralTCP:
             conexion = self._cifrar(conexion, direccion)
             if conexion is None:
                 return
-        sesion = SesionMonitor(self.registro, self.gestor)
+        # La IP de la WS sale del socket (getpeername) y va a la auditoría (D9).
+        sesion = SesionMonitor(self.registro, self.gestor, ip=str(direccion[0]),
+                               exigir_autenticacion=self.exigir_autenticacion,
+                               caducidad_s=self.caducidad_credencial_s)
         canal = Canal(conexion, timeout=self.timeout)
         with conexion:
             try:
@@ -519,6 +631,12 @@ def main(argv=None):
     parser.add_argument("--sin-tls", action="store_true",
                         default=os.getenv("WM_SIN_TLS", "") == "1",
                         help="Sockets en claro, como en Release 1 (solo pruebas)")
+    parser.add_argument("--sin-seguridad", action="store_true",
+                        default=os.getenv("WM_SIN_SEGURIDAD", "") == "1",
+                        help="Admitir el REGISTRO sin credencial de Release 1 (solo pruebas)")
+    parser.add_argument("--caducidad-credencial", type=positivo,
+                        default=os.getenv("WM_CADUCIDAD_CREDENCIAL_H", "24"),
+                        help="Horas de validez de la credencial del Registry (por defecto 24)")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
     consola.configurar(logging.DEBUG if args.verbose else logging.INFO)
@@ -530,7 +648,12 @@ def main(argv=None):
                      f"Kafka en {args.kafka or '(sin Kafka)'}", "negrita")
     try:
         central = CentralTCP(args.host, args.puerto, args.timeout, args.max_conexiones,
-                             args.db, args.kafka, args.http, contexto_tls)
+                             args.db, args.kafka, args.http, contexto_tls,
+                             exigir_autenticacion=not args.sin_seguridad,
+                             caducidad_credencial_s=args.caducidad_credencial * 3600)
+        if args.sin_seguridad:
+            LOG.warning("Seguridad desactivada (--sin-seguridad): se admite el REGISTRO "
+                        "sin credencial de Release 1")
         for senal in (signal.SIGINT, signal.SIGTERM):
             signal.signal(senal, lambda *_: central.detener())
         central.servir()

@@ -153,10 +153,27 @@ ejecuta dentro de un `ssl.SSLSocket`.
 
 | Petición del Monitor | Respuesta de CENTRAL |
 |---|---|
-| `AUTENTICAR#<ws_id>#<credencial>` | `OK#<ws_id>#<clave>` · `KO#WS_NO_REGISTRADA` · `KO#WS_DADA_DE_BAJA` · `KO#CREDENCIAL_INVALIDA` · `KO#ID_EN_USO` · `KO#ERROR_BD` |
+| `AUTENTICAR#<ws_id>#<credencial>` | `OK#<ws_id>#<clave>` · `KO#WS_NO_REGISTRADA` · `KO#WS_DADA_DE_BAJA` · `KO#CREDENCIAL_INVALIDA` · `KO#CREDENCIAL_CADUCADA` · `KO#ID_EN_USO` · `KO#ERROR_BD` |
 | `PING#<ws_id>` | `OK` · `KO#CLAVE_REVOCADA` (y cierre de la sesión) |
 | `AVERIA#<ws_id>` / `RESUELTA#<ws_id>` | `OK` |
-| `REGISTRO#<ws_id>#<ubicacion>` | Solo en modo compatibilidad R1 (`--sin-seguridad`), para pruebas. |
+| `REGISTRO#<ws_id>#<ubicacion>` | `KO#AUTENTICACION_REQUERIDA`. Solo se admite con `--sin-seguridad` (compatibilidad R1, pruebas). |
+
+Implementado en [#7](https://github.com/aggg15/Sistemas-Distribuidos/issues/7):
+
+- **Caducidad (guía: «Tokens caducables»).** CENTRAL rechaza con
+  `KO#CREDENCIAL_CADUCADA` una credencial emitida hace más de
+  `--caducidad-credencial` horas (`WM_CADUCIDAD_CREDENCIAL_H`, 24 por defecto),
+  contadas desde `fecha_alta`. Para renovarla: baja y alta en el Registry.
+- **Clave única por WS y estable.** La primera autenticación genera la clave
+  Fernet y la guarda en `clave_cifrado`; las siguientes (reconexiones del
+  Monitor, reinicios de CENTRAL) devuelven la misma, para que el Engine pueda
+  seguir descifrando. Solo cambia tras una revocación o una baja.
+- **Auditoría:** `AUTH_OK`, `AUTH_KO` (con el motivo) y `CLAVE_EMITIDA`, con la
+  IP de `getpeername()`; nunca la credencial ni la clave.
+- **Monitor** ([#4](https://github.com/aggg15/Sistemas-Distribuidos/issues/4)): menú *1 Alta · 2 Baja · 3 Autenticarse de nuevo · 4 Ver
+  estado*; credencial en `data/ws_<ID>.cred` (0600, volumen `wm-monitor` en
+  Docker). Ante un rechazo por credencial no se cierra: avisa y espera a que se
+  corrija desde el menú. Mensaje «WM_Registry no responde» si el Registry cae.
 
 ### 3.3 Monitor ↔ Engine — [#8](https://github.com/aggg15/Sistemas-Distribuidos/issues/8)
 

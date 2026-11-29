@@ -217,7 +217,7 @@ class PruebasMonitor(unittest.TestCase):
         intentos = []
 
         def sesion(conexion, ws_id, ubicacion, parada, intervalo, timeout, confirmado,
-                   salud=None, al_registrar=None):
+                   salud=None, al_registrar=None, credenciales=None):
             intentos.append(None)
             if len(intentos) == 1:
                 confirmado.set()

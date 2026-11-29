@@ -138,6 +138,34 @@ certificados montados en Docker y generados por `deploy/arrancar_aws.sh`,
 **Revisión humana:** pendiente. Se ejecutaron las pruebas con Python 3.9 y
 3.14, CENTRAL y el Monitor reales por TLS en local y CENTRAL en Docker.
 
+### 2026-11-29 · Revisión de #50–#52 e Issues #4, #7 y #8 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «Tienes en C:\Users\Usuario\Desktop\Uni\SD los nuevos archivos para
+esta practica y en el github los hitos para hacer. Primero analiza lo que hace
+falta»; después «1, 2, 3 y 4, recuerda que los cambios en git los hago yo»
+(1 = revisar y fusionar los PR abiertos, 2 = ruta de seguridad, 3 = ruta de
+servicios, 4 = auditoría, despliegue y memoria).
+
+**Resultado:**
+
+- Revisión de los PR #50, #51 y #52: correctos; orden de fusión #50 → #52 → #51
+  (el #50 arregla el `database is locked` que hacía fallar una prueba del #51).
+  Dos fallos solo de Windows arreglados aquí: la prueba del EOT al parar CENTRAL
+  (Windows responde con RST tras `shutdown(SHUT_RD)`; se omite en Windows) y dos
+  pruebas de Node que no cerraban la BD (`EBUSY` al borrarla).
+- #7: `AUTENTICAR#id#credencial` en CENTRAL con verificación PBKDF2, caducidad
+  configurable (la guía pide «Tokens caducables»), clave Fernet única y estable
+  por WS, auditoría `AUTH_OK`/`AUTH_KO`/`CLAVE_EMITIDA` con IP y `--sin-seguridad`
+  para el modo R1.
+- #4 y #8: menú del Monitor, cliente HTTPS del Registry, credencial en
+  `data/ws_<ID>.cred`, entrega de la clave al Engine (`CLAVE#…`, `REVOCADA`).
+- `tests/test_autenticacion.py` (17 pruebas). Prueba de extremo a extremo con
+  los programas reales (Registry en Node.js, CENTRAL, Monitor y Engine): alta,
+  autenticación, clave en el Engine, baja y nueva alta; ni la credencial ni la
+  clave aparecen en los logs.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)
