@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Arranca o actualiza CENTRAL + Kafka en la instancia EC2.
+# Arranca o actualiza la parte cloud en la instancia EC2: CENTRAL (+ API_Central),
+# Kafka, WM_Registry y el Front.
 #
 #   bash deploy/arrancar_aws.sh            usa la IP pública de la instancia
 #   bash deploy/arrancar_aws.sh 3.80.1.2   usa la IP indicada (por ejemplo, una Elastic IP)
@@ -63,22 +64,30 @@ certificados() {
 if [ -n "${WM_CENTRAL_IMAGE:-}" ]; then
     echo "Descargando $WM_CENTRAL_IMAGE de Docker Hub..."
     compose pull central
-    certificados
-    compose up -d --no-build kafka
-    # Se recrea para que cargue el certificado recién emitido.
-    compose up -d --no-build --no-deps --force-recreate central
 else
     echo "WM_CENTRAL_IMAGE no definida: se construye la imagen en esta máquina..."
     compose build central
-    certificados
-    compose up -d kafka
-    compose up -d --no-deps --force-recreate central
 fi
+# WM_Registry y el Front (Node.js) se construyen siempre aquí: Docker Hub solo
+# tiene la imagen de CENTRAL que publica GitHub Actions.
+echo "Construyendo WM_Registry y el Front..."
+compose build registry front
+certificados
+compose up -d --no-build kafka
+# Se recrean para que carguen el certificado recién emitido (CENTRAL y el
+# Registry comparten certs/servidor.pem) y la configuración del .env.
+compose up -d --no-build --no-deps --force-recreate central registry front
 
 compose ps
 echo
 echo "Listo. Desde los laboratorios:"
 echo "  CENTRAL (sockets TLS): $IP_PUBLICA:9999"
-echo "  CA para los Monitores: $PWD/certs/ca.pem  (cópiala a certs/ca.pem en cada PC)"
-echo "  Kafka:             $IP_PUBLICA:9092"
-echo "  Panel web:         http://$IP_PUBLICA:8080"
+echo "  CA para Monitores:     $PWD/certs/ca.pem  (cópiala a certs/ca.pem en cada PC)"
+echo "  Kafka:                 $IP_PUBLICA:9092"
+echo "  Panel y API_Central:   http://$IP_PUBLICA:8080"
+echo "  WM_Registry (HTTPS):   https://$IP_PUBLICA:8443/registry/v1"
+echo "  Front:                 http://$IP_PUBLICA:8000"
+if [ -z "${WM_W_TOKEN:-}" ]; then
+    echo
+    echo "AVISO: el .env no define WM_W_TOKEN: API_Central rechazará a WM_W (503)."
+fi

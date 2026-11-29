@@ -360,6 +360,26 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issue #27 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #27».
+
+**Resultado:**
+
+- `docker-compose.yml`: WM_Registry y el Front salen del perfil `release2`;
+  `docker compose up -d --build` levanta CENTRAL, Kafka, Registry y Front.
+  CENTRAL y el Registry comparten el volumen `wm-datos` y `certs/` (solo
+  lectura).
+- `deploy/arrancar_aws.sh`: construye el Registry y el Front en la instancia
+  (Docker Hub solo tiene la imagen de CENTRAL), recrea los tres servicios tras
+  regenerar el certificado y muestra sus URLs; avisa si falta `WM_W_TOKEN`.
+- La imagen de Python ya incluía `WM_W/` y `cryptography`; los `.dockerignore`
+  de las carpetas de Node ya excluían `node_modules` y las pruebas.
+- Sin Docker en el PC de desarrollo: comprobada la sintaxis del script y del
+  compose; la prueba con contenedores queda pendiente de hacerla el equipo.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)
