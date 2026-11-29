@@ -288,6 +288,9 @@
     ["DISPONIBLE", "Disponibles"], ["REGANDO", "Regando"], ["FUGA", "Con fuga"],
     ["FUERA_SERVICIO", "Fuera de servicio"], ["DESCONECTADA", "Desconectadas"],
   ];
+  const MOTIVOS_FS = {
+    BLOQUEO: "Bloqueo manual", CLAVE_REVOCADA: "Clave revocada", CLIMA: "Alerta climática",
+  };
   let seleccionada = null;   // ws_id de la fila seleccionada
   let ultimas = [];          // últimas estaciones recibidas
 
@@ -358,6 +361,9 @@
       ["Caudalímetro", conectada ? "OK" : "–"],
       ["Detector de fuga", !conectada ? "–" : (e.averia ? "FUGA" : "OK")],
       ["Electroválvula", e.estado === "REGANDO" ? "ABIERTA" : "CERRADA"],
+      ["Fuera de servicio por", MOTIVOS_FS[e.motivo_fuera_servicio] || "–"],
+      ["Alerta climática", !e.alerta_clima ? "No"
+        : (e.alerta_detalle && e.alerta_detalle.motivo ? `Sí (${e.alerta_detalle.motivo})` : "Sí")],
       ["Clave de cifrado", e.clave_revocada ? "REVOCADA (falta reautenticar)" : "vigente"],
       ["Comunicación", e.incidencia || "OK"],
     ];

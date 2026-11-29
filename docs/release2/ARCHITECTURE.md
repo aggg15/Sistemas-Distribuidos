@@ -220,6 +220,24 @@ Implementado en [#9](https://github.com/aggg15/Sistemas-Distribuidos/issues/9) y
   que el Engine aún envíe con la clave vieja en ese segundo se descarta sin
   alarma.
 
+Implementado en [#15](https://github.com/aggg15/Sistemas-Distribuidos/issues/15) (núcleo; la entrada REST llega con #17):
+
+- `GestorRiegos.alerta_clima(ws_id, activa, detalle)` guarda `alerta_clima` y
+  `alerta_detalle` en la BD (sobrevive a un reinicio), envía al Engine
+  `PARADA_CLIMA`/`REANUDAR_CLIMA` (cifradas como cualquier orden) y audita
+  `ALERTA_CLIMA`/`ALERTA_CANCELADA`. **No** llama a `interrumpir`. Si WM_W repite
+  una alerta que ya está activa, solo se actualiza el detalle: no se reenvía la
+  orden ni se vuelve a auditar.
+- Prioridad de estados: DESCONECTADA > FUGA > FUERA_SERVICIO (bloqueo o clave
+  revocada) > REGANDO > FUERA_SERVICIO (clima) > DISPONIBLE. Así el riego en
+  curso termina por TIEMPO y después la WS queda fuera de servicio. El estado
+  expuesto incluye `motivo_fuera_servicio` (`BLOQUEO`, `CLAVE_REVOCADA` o
+  `CLIMA`), y las solicitudes se deniegan con «Alerta climática».
+- Al cancelar la alerta la WS vuelve a DISPONIBLE salvo que siga bloqueada o
+  revocada. El Engine, con la alerta activa, rechaza `INICIAR_RIEGO` con motivo
+  `CLIMA` sin cortar el riego en curso. El FO no cambia: ve FUERA_SERVICIO en
+  `wm.estado_red`.
+
 ### 3.5 API_Central (prefijo `/api/v1`) — [#12](https://github.com/aggg15/Sistemas-Distribuidos/issues/12), [#16](https://github.com/aggg15/Sistemas-Distribuidos/issues/16), [#17](https://github.com/aggg15/Sistemas-Distribuidos/issues/17), [#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18)
 
 | Método y ruta | Uso | Acceso |

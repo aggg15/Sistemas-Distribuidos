@@ -261,6 +261,70 @@ class PruebasCicloDeRiego(unittest.TestCase):
                                      "caudal_lpm": 12.0, "volumen_l": 0.2, "segundos": 1})
         self.assertEqual(self.estado(), "DISPONIBLE")
 
+    # --- Alerta climática (Issue #15) ---------------------------------------
+
+    def ordenes(self, tipo):
+        return [m for m in self.bus.de(TOPIC_ORDENES) if m["tipo"] == tipo]
+
+    def test_alerta_climatica_no_corta_el_riego_en_curso(self):
+        self.gestor.procesar_peticion(solicitud(duracion_s=3))
+        self.gestor.alerta_clima("WS-01", True, {"motivo": "HELADA", "temperatura": -1.5})
+        self.assertEqual(self.estado(), "REGANDO", "el riego sigue")
+        self.assertTrue(self.engine.suspendida_clima)
+        for _ in range(3):
+            self.engine.avanzar_segundo()
+        self.assertEqual(self.bus.de(TOPIC_NOTIFICACIONES)[-1]["motivo"], "TIEMPO")
+        self.assertEqual(self.estado(), "FUERA_SERVICIO")
+        self.assertEqual(self.registro.estado()["WS-01"]["motivo_fuera_servicio"], "CLIMA")
+        self.gestor.procesar_peticion(solicitud(peticion_id="P2"))
+        denegado = self.bus.de(TOPIC_NOTIFICACIONES)[-1]
+        self.assertEqual(denegado["tipo"], "DENEGADO")
+        self.assertIn("Alerta climática", denegado["texto"])
+        auditoria = self.bd.listar_auditoria(accion="ALERTA_CLIMA")
+        self.assertEqual((len(auditoria), auditoria[0]["origen_tipo"]), (1, "WM_W"))
+
+    def test_alerta_sin_riego_y_cancelacion(self):
+        self.gestor.alerta_clima("WS-01", True, {"motivo": "HELADA"})
+        self.assertEqual(self.estado(), "FUERA_SERVICIO")
+        self.assertEqual(self.estado("WS-02"), "DISPONIBLE", "solo afecta a esa estación")
+        # WM_W repite la alerta en cada lectura: no se reenvía la orden.
+        self.gestor.alerta_clima("WS-01", True, {"motivo": "HELADA"})
+        self.assertEqual(len(self.ordenes("PARADA_CLIMA")), 1)
+        self.gestor.alerta_clima("WS-01", False)
+        self.assertEqual(self.estado(), "DISPONIBLE")
+        self.assertFalse(self.engine.suspendida_clima)
+        self.assertEqual(len(self.ordenes("REANUDAR_CLIMA")), 1)
+        self.assertEqual(len(self.bd.listar_auditoria(accion="ALERTA_CANCELADA")), 1)
+        self.gestor.procesar_peticion(solicitud(duracion_s=1))
+        self.assertEqual(self.estado(), "REGANDO", "se restaura sin reiniciar nada")
+
+    def test_una_estacion_bloqueada_sigue_bloqueada_al_cancelar_la_alerta(self):
+        self.gestor.ordenar("BLOQUEAR", "WS-01")
+        self.gestor.alerta_clima("WS-01", True)
+        self.gestor.alerta_clima("WS-01", False)
+        self.assertEqual(self.estado(), "FUERA_SERVICIO")
+        self.assertEqual(self.registro.estado()["WS-01"]["motivo_fuera_servicio"], "BLOQUEO")
+
+    def test_la_alerta_sobrevive_a_un_reinicio_de_central(self):
+        self.gestor.alerta_clima("WS-01", True, {"motivo": "CALOR"})
+        registro = RegistroConexiones(self.bd)
+        registro.registrar("WS-01", "Parque", sesion=object())
+        datos = registro.estado()["WS-01"]
+        self.assertEqual((datos["estado"], datos["alerta_detalle"]),
+                         ("FUERA_SERVICIO", {"motivo": "CALOR"}))
+
+    def test_el_engine_con_alerta_rechaza_riegos_nuevos(self):
+        self.engine.procesar_orden({"tipo": "PARADA_CLIMA", "ws_id": "WS-01"})
+        self.engine.procesar_orden({"tipo": "INICIAR_RIEGO", "ws_id": "WS-01",
+                                    "riego_id": 99, "duracion_s": 3})
+        rechazo = self.bus.de(TOPIC_EVENTOS_WS)[-1]
+        self.assertEqual((rechazo["tipo"], rechazo["motivo"]), ("RIEGO_RECHAZADO", "CLIMA"))
+        self.assertIn("alerta climática", self.engine.resumen())
+
+    def test_alerta_de_una_estacion_que_no_existe(self):
+        self.assertFalse(self.gestor.alerta_clima("WS-99", True))
+        self.assertEqual(self.ordenes("PARADA_CLIMA"), [])
+
     def test_mensajes_raros_no_rompen_nada(self):
         self.gestor.procesar_peticion({"tipo": "OTRA"})
         self.gestor.procesar_peticion(solicitud(duracion_s="x"))

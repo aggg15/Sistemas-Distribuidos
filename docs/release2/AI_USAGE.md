@@ -185,6 +185,24 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issue #15 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #15».
+
+**Resultado:**
+
+- Alerta climática en el núcleo de CENTRAL: indicador persistente separado del
+  bloqueo y de la revocación, prioridad de estados que deja terminar el riego
+  en curso, `motivo_fuera_servicio`, denegación con «Alerta climática»,
+  órdenes `PARADA_CLIMA`/`REANUDAR_CLIMA` y auditoría.
+- Engine: `suspendida_clima`, rechazo de riegos nuevos con motivo `CLIMA` y
+  estado en el menú. Panel: motivo de fuera de servicio y alerta en el detalle.
+- 6 pruebas nuevas en `tests/test_riegos.py` que cubren los criterios de
+  aceptación del Issue (riego en curso, sin riego, cancelación, bloqueo
+  manual que se mantiene, reinicio de CENTRAL).
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

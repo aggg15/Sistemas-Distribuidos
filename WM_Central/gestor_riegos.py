@@ -264,6 +264,9 @@ class GestorRiegos:
         self._avisar(riego, "RESUMEN",
                      f"Riego finalizado ({motivo}): {volumen_l:.2f} L en {duracion_s} s",
                      motivo=motivo, volumen_l=volumen_l, duracion_s=duracion_s)
+        if self.registro.motivo_fuera_servicio(riego.ws_id) == "CLIMA":
+            LOG.warning("[%s] Queda FUERA DE SERVICIO por la alerta climática", riego.ws_id,
+                        extra={"color": "rojo"})
 
     # --- Órdenes de CENTRAL (punto 11 del enunciado) -------------------------
 
@@ -307,6 +310,42 @@ class GestorRiegos:
         except (sqlite3.Error, ValueError) as error:
             LOG.warning("No se pudo auditar la revocación de %s: %s", ws_id, error)
         return True
+
+    def alerta_clima(self, ws_id, activa, detalle=None, origen="WM_W"):
+        """Alerta climática de WM_W (enunciado, p. 5, viñetas 3 y 4).
+
+        A diferencia de BLOQUEAR, no se llama a interrumpir: el riego en curso
+        termina con normalidad y la estación queda FUERA_SERVICIO después.
+        Al cancelarla vuelve a DISPONIBLE salvo que siga bloqueada o revocada.
+        Devuelve False si la estación no existe.
+        """
+        with self._lock:
+            cambia = self.registro.alerta_clima(ws_id, activa, detalle)
+            if cambia is None:
+                LOG.warning("Alerta climática para una estación que no existe: %s", ws_id)
+                return False
+            if not cambia:
+                return True  # WM_W repite la alerta en cada lectura: no se avisa otra vez
+            tipo = "PARADA_CLIMA" if activa else "REANUDAR_CLIMA"
+            self.publicar(TOPIC_ORDENES, {"tipo": tipo, "ws_id": ws_id,
+                                          "detalle": detalle if activa else None}, ws_id)
+            if activa:
+                continua = (" (el riego en curso termina con normalidad)"
+                            if self.registro.riego_de(ws_id) is not None else "")
+                LOG.warning("[%s] Alerta climática%s: FUERA DE SERVICIO%s", ws_id,
+                            f" ({detalle.get('motivo')})" if isinstance(detalle, dict) else "",
+                            continua, extra={"color": "rojo"})
+            else:
+                sigue = self.registro.motivo_fuera_servicio(ws_id)
+                LOG.info("[%s] Alerta climática cancelada%s", ws_id,
+                         f": sigue FUERA DE SERVICIO ({sigue})" if sigue else "",
+                         extra={"color": "verde"})
+            try:
+                self.bd.insertar_auditoria(origen, "ALERTA_CLIMA" if activa else "ALERTA_CANCELADA",
+                                           "OK", origen_id=ws_id, detalle=detalle or {})
+            except (sqlite3.Error, ValueError) as error:
+                LOG.warning("No se pudo auditar la alerta de %s: %s", ws_id, error)
+            return True
 
     def publicar_estado_red(self):
         """Los operarios ven todas las estaciones y en qué estado están."""

@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 from dataclasses import dataclass
+import json
 import logging
 import os
 from pathlib import Path
@@ -50,9 +51,13 @@ class Estacion:
     # Monitor se autentique de nuevo) y último problema de cifrado con la WS.
     revocada: bool = False
     incidencia: str = ""
+    # Alerta de WM_W (Issue #15): persistente en la BD, como el bloqueo.
+    alerta_clima: bool = False
+    alerta_detalle: object = None
 
     def estado(self):
-        # Prioridad fija del diseño (docs/DISENO.md, apartado 2).
+        # Prioridad fija del diseño (docs/DISENO.md, apartado 2). El clima va
+        # detrás de REGANDO: el riego en curso termina con normalidad (p. 5).
         if self.sesion is None:
             return "DESCONECTADA"
         if self.averia:
@@ -61,7 +66,29 @@ class Estacion:
             return "FUERA_SERVICIO"
         if self.riego is not None and self.riego.activo:
             return "REGANDO"
+        if self.alerta_clima:
+            return "FUERA_SERVICIO"
         return "DISPONIBLE"
+
+    def motivo_fuera_servicio(self):
+        """BLOQUEO, CLAVE_REVOCADA o CLIMA (puede haber varios: se da el primero)."""
+        if self.bloqueada:
+            return "BLOQUEO"
+        if self.revocada:
+            return "CLAVE_REVOCADA"
+        if self.alerta_clima:
+            return "CLIMA"
+        return None
+
+
+def _alerta_de(fila):
+    """(activa, detalle) a partir de una fila de la BD."""
+    if not fila.get("alerta_clima"):
+        return False, None
+    try:
+        return True, json.loads(fila["alerta_detalle"]) if fila.get("alerta_detalle") else None
+    except ValueError:
+        return True, None
 
 
 class RegistroConexiones:
@@ -72,7 +99,8 @@ class RegistroConexiones:
         self._estaciones = {
             fila["id"]: Estacion(fila["ubicacion"], None,
                                   bloqueada=bool(fila["bloqueada"]),
-                                  ultima_conexion=fila["ultima_conexion"])
+                                  ultima_conexion=fila["ultima_conexion"],
+                                  **self._alerta(fila))
             for fila in bd.listar_estaciones()
         }
         self._lock = threading.Lock()
@@ -94,6 +122,7 @@ class RegistroConexiones:
                 # Si la desconexión anterior aún no ha cerrado su riego, se conserva
                 # para que el hilo que lo está cerrando lo encuentre.
                 riego=anterior.riego if anterior is not None else None,
+                **self._alerta(fila),
             )
             return None
 
@@ -135,8 +164,14 @@ class RegistroConexiones:
                 fila["ubicacion"], sesion, bloqueada=bool(fila["bloqueada"]),
                 ultima_conexion=fila["ultima_conexion"],
                 riego=anterior.riego if anterior is not None else None,
+                **self._alerta(fila),
             )
             return None, clave, nueva
+
+    @staticmethod
+    def _alerta(fila):
+        activa, detalle = _alerta_de(fila)
+        return {"alerta_clima": activa, "alerta_detalle": detalle}
 
     def desconectar(self, ws_id, sesion):
         with self._lock:
@@ -158,7 +193,10 @@ class RegistroConexiones:
                 datos = {"ubicacion": e.ubicacion, "conectada": e.sesion is not None,
                          "averia": e.averia, "bloqueada": e.bloqueada,
                          "ultima_conexion": e.ultima_conexion, "estado": e.estado(),
-                         "clave_revocada": e.revocada, "incidencia": e.incidencia}
+                         "clave_revocada": e.revocada, "incidencia": e.incidencia,
+                         "alerta_clima": e.alerta_clima, "alerta_detalle": e.alerta_detalle,
+                         "motivo_fuera_servicio": (e.motivo_fuera_servicio()
+                                                   if e.estado() == "FUERA_SERVICIO" else None)}
                 if datos["estado"] == "REGANDO":
                     datos["riego"] = {"riego_id": e.riego.riego_id, "fo_id": e.riego.fo_id,
                                       "origen": e.riego.origen,
@@ -184,6 +222,8 @@ class RegistroConexiones:
                 return "La estación ya tiene un riego en curso"
             estado = estacion.estado()
             if estado != "DISPONIBLE":
+                if estado == "FUERA_SERVICIO" and estacion.motivo_fuera_servicio() == "CLIMA":
+                    return "Alerta climática: la estación no admite riegos"
                 return f"La estación no está disponible ({estado})"
             estacion.riego = riego
             return None
@@ -243,6 +283,30 @@ class RegistroConexiones:
                 return False
             estacion.incidencia = texto
             return True
+
+    # --- Release 2: alerta climática (Issue #15) -----------------------------
+
+    def alerta_clima(self, ws_id, activa, detalle=None):
+        """Activa o cancela la alerta y la guarda en la BD (sobrevive a un
+        reinicio). Devuelve None si la estación no existe, o si la alerta se ha
+        activado o cancelado ahora (True) o ya estaba así (False; WM_W la repite
+        en cada lectura y solo se actualiza el detalle)."""
+        with self._lock:
+            estacion = self._estaciones.get(ws_id)
+            if estacion is None:
+                return None
+            detalle = detalle if activa else None
+            cambia = estacion.alerta_clima != activa
+            if cambia or estacion.alerta_detalle != detalle:
+                self.bd.guardar_alerta_clima(ws_id, activa, detalle)
+                estacion.alerta_clima = activa
+                estacion.alerta_detalle = detalle
+            return cambia
+
+    def motivo_fuera_servicio(self, ws_id):
+        with self._lock:
+            estacion = self._estaciones.get(ws_id)
+            return estacion.motivo_fuera_servicio() if estacion is not None else None
 
 
 def credencial_caducada(fecha_alta, caducidad_s, ahora=None):

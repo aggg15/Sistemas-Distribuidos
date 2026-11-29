@@ -80,6 +80,9 @@ class EstacionSimulada:
         self.latido = LatidoCentral()
         self.averia = False
         self.bloqueada = False
+        # Alerta climática (Issue #15): no admite riegos nuevos, pero el que
+        # está en curso termina con normalidad (a diferencia de BLOQUEAR).
+        self.suspendida_clima = False
         self.riego = None
         # Clave simétrica que CENTRAL dio al Monitor (Release 2). Solo en memoria:
         # nunca se escribe en disco ni en los mensajes de la consola.
@@ -254,6 +257,19 @@ class EstacionSimulada:
             with self._lock:
                 self.bloqueada = False
             LOG.info("Estación ACTIVADA por orden de CENTRAL", extra={"color": "verde"})
+        elif tipo == "PARADA_CLIMA":
+            with self._lock:
+                self.suspendida_clima = True
+                regando = self.riego is not None
+            detalle = orden.get("detalle") if isinstance(orden.get("detalle"), dict) else {}
+            LOG.warning("Alerta climática%s: FUERA DE SERVICIO%s",
+                        f" ({detalle['motivo']})" if detalle.get("motivo") else "",
+                        " al terminar el riego en curso" if regando else "",
+                        extra={"color": "rojo"})
+        elif tipo == "REANUDAR_CLIMA":
+            with self._lock:
+                self.suspendida_clima = False
+            LOG.info("Alerta climática cancelada", extra={"color": "verde"})
         elif tipo == "DENEGADO":
             LOG.warning("CENTRAL deniega el riego solicitado: %s", orden.get("texto"))
         else:
@@ -275,6 +291,8 @@ class EstacionSimulada:
                 motivo = "FUGA"
             elif self.bloqueada:
                 motivo = "BLOQUEADA"
+            elif self.suspendida_clima:
+                motivo = "CLIMA"
             elif self.riego is not None:
                 motivo = "OCUPADA"
             else:
@@ -370,6 +388,8 @@ class EstacionSimulada:
             raise ValueError("Estación AVERIADA: sin conexión con el Monitor")
         if not self.latido.disponible:
             raise ValueError(MENSAJE_CAIDA)
+        if self.suspendida_clima:
+            raise ValueError("Alerta climática: la estación está fuera de servicio")
         peticion = {
             "tipo": "SOLICITUD", "peticion_id": f"{self.ws_id}-{next(self._peticiones)}",
             "origen": "WS", "ws_id": self.ws_id, "duracion_s": duracion_s,
@@ -392,6 +412,10 @@ class EstacionSimulada:
                 r = self.riego
                 estado = (f"REGANDO riego {r.riego_id}: {r.caudal_lpm:.2f} L/min, "
                           f"{r.volumen_l:.2f} L, {r.segundos}/{r.duracion_s} s")
+                if self.suspendida_clima:
+                    estado += " (alerta climática: último riego)"
+            elif self.suspendida_clima:
+                estado = "FUERA DE SERVICIO (alerta climática)"
             else:
                 estado = "EN REPOSO"
             if self.clave is None:
