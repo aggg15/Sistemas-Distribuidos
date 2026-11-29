@@ -241,6 +241,23 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issue #19 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #19».
+
+**Resultado:**
+
+- `WM_W/openweather.py`: cliente de «Current weather data» por ciudad con
+  `urllib` (sin dependencias nuevas). Pide la temperatura en Kelvin, como en el
+  JSON del enunciado (p. 8), y la convierte a °C. Errores tipados (401, 404,
+  429, caída o timeout, respuesta no válida) con mensajes propios que nunca
+  incluyen la API key. Key desde `OPENWEATHER_API_KEY` o un fichero `*.key`.
+  Prueba manual: `python WM_W/openweather.py "Alicante,ES"`.
+- `.env.example` con los nombres de las variables, sin valores.
+- `tests/test_openweather.py` (8 pruebas) contra un OpenWeather falso.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)
