@@ -22,8 +22,9 @@ from common.base_datos import BaseDatos, RUTA_BD  # noqa: E402
 from common.configuracion import campo_valido, entero_positivo, positivo, puerto  # noqa: E402
 from common.protocolo import Canal, ConexionCerrada, ErrorProtocolo, NACK  # noqa: E402
 from common.seguridad import (  # noqa: E402
-    contexto_tls_servidor, generar_clave, verificar_credencial)
-from common.topics import TOPIC_EVENTOS_WS, TOPIC_PETICIONES  # noqa: E402
+    MensajeNoValido, cifrar, contexto_tls_servidor, descifrar, generar_clave,
+    verificar_credencial)
+from common.topics import TOPIC_EVENTOS_WS, TOPIC_ORDENES, TOPIC_PETICIONES  # noqa: E402
 from gestor_riegos import GestorRiegos  # noqa: E402
 from panel_remoto import crear_panel_remoto  # noqa: E402
 from panel_web import RegistroEventos, crear_panel  # noqa: E402
@@ -45,6 +46,10 @@ class Estacion:
     bloqueada: bool = False
     ultima_conexion: str = ""
     riego: object = None  # RiegoEnCurso mientras está reservada o regando
+    # Release 2: clave revocada desde CENTRAL (fuera de servicio hasta que el
+    # Monitor se autentique de nuevo) y último problema de cifrado con la WS.
+    revocada: bool = False
+    incidencia: str = ""
 
     def estado(self):
         # Prioridad fija del diseño (docs/DISENO.md, apartado 2).
@@ -52,7 +57,7 @@ class Estacion:
             return "DESCONECTADA"
         if self.averia:
             return "FUGA"
-        if self.bloqueada:
+        if self.bloqueada or self.revocada:
             return "FUERA_SERVICIO"
         if self.riego is not None and self.riego.activo:
             return "REGANDO"
@@ -152,7 +157,8 @@ class RegistroConexiones:
             for ws_id, e in self._estaciones.items():
                 datos = {"ubicacion": e.ubicacion, "conectada": e.sesion is not None,
                          "averia": e.averia, "bloqueada": e.bloqueada,
-                         "ultima_conexion": e.ultima_conexion, "estado": e.estado()}
+                         "ultima_conexion": e.ultima_conexion, "estado": e.estado(),
+                         "clave_revocada": e.revocada, "incidencia": e.incidencia}
                 if datos["estado"] == "REGANDO":
                     datos["riego"] = {"riego_id": e.riego.riego_id, "fo_id": e.riego.fo_id,
                                       "origen": e.riego.origen,
@@ -203,6 +209,39 @@ class RegistroConexiones:
                 return False
             self.bd.guardar_bloqueo(ws_id, bloqueada)  # se conserva tras un reinicio
             estacion.bloqueada = bloqueada
+            return True
+
+    # --- Release 2: clave simétrica de cada estación -------------------------
+
+    def clave_de(self, ws_id):
+        """Clave vigente de la estación o None (sin autenticar, revocada o de baja).
+        Se lee de la BD en cada mensaje: una revocación tiene efecto inmediato."""
+        fila = self.bd.obtener_estacion(ws_id, secretos=True) if ws_id else None
+        return fila["clave_cifrado"] if fila is not None else None
+
+    def revocar(self, ws_id):
+        """Borra la clave de la estación, que queda fuera de servicio hasta que su
+        Monitor se autentique de nuevo desde el menú. False si no tenía clave."""
+        with self._lock:
+            estacion = self._estaciones.get(ws_id)
+            if estacion is None or not self.bd.borrar_clave(ws_id):
+                return False
+            estacion.revocada = True
+            return True
+
+    def revocada(self, ws_id):
+        with self._lock:
+            estacion = self._estaciones.get(ws_id)
+            return estacion is not None and estacion.revocada
+
+    def marcar_incidencia(self, ws_id, texto):
+        """Guarda (o borra, con texto vacío) el problema de cifrado de una WS.
+        Devuelve True si ha cambiado: así se avisa una vez, no en cada mensaje."""
+        with self._lock:
+            estacion = self._estaciones.get(ws_id)
+            if estacion is None or estacion.incidencia == texto:
+                return False
+            estacion.incidencia = texto
             return True
 
 
@@ -303,6 +342,10 @@ class SesionMonitor:
 
         if len(campos) != 2 or campos[1] != self.ws_id:
             return "KO#La peticion debe contener el ID de esta sesion"
+        if operacion == "PING" and self.registro.revocada(self.ws_id):
+            # La sesión sigue abierta (la WS se ve FUERA DE SERVICIO), pero el
+            # Monitor debe volver a autenticarse desde su menú para tener clave.
+            return "KO#CLAVE_REVOCADA"
         if operacion == "PING":
             LOG.debug("PING de %s", self.ws_id)
             return "OK"
@@ -355,10 +398,23 @@ class CentralTCP:
     # --- Kafka --------------------------------------------------------------
 
     def publicar(self, topic, mensaje, clave):
-        """Devuelve True solo si Kafka confirma la entrega."""
+        """Devuelve True solo si Kafka confirma la entrega.
+
+        Las órdenes para una estación con clave viajan cifradas (ARCHITECTURE.md
+        §3.4): {"ws_id", "cifrado": token Fernet con el mensaje de Release 1}.
+        """
         if self.productor is None:
             LOG.warning("Kafka no disponible: no se ha enviado %s", mensaje.get("tipo"))
             return False
+        if topic == TOPIC_ORDENES:
+            ws_id = mensaje.get("ws_id")
+            clave_ws = self.registro.clave_de(ws_id)
+            if clave_ws is not None:
+                mensaje = {"ws_id": ws_id, "cifrado": cifrar(clave_ws, mensaje)}
+            elif self.exigir_autenticacion:
+                LOG.warning("WS %s no disponible: sin clave de cifrado, no se envía %s",
+                            ws_id, mensaje.get("tipo"))
+                return False
         from kafka.errors import KafkaError
         from common.kafka_utils import enviar
         try:
@@ -399,15 +455,65 @@ class CentralTCP:
             finally:
                 consumidor.close()
 
+    def _rechazar_mensaje(self, ws_id, motivo):
+        if self.registro.marcar_incidencia(ws_id, "Mensajes no comprensibles"):
+            # Se avisa y se audita al empezar el problema, no en cada mensaje.
+            LOG.error("Imposible conectar con WS %s. Mensajes no comprensibles (%s)",
+                      ws_id, motivo, extra={"color": "rojo"})
+            try:
+                self.bd.insertar_auditoria("WS", "MENSAJE_RECHAZADO", "KO", origen_id=ws_id,
+                                           detalle={"motivo": motivo})
+            except (sqlite3.Error, ValueError) as error:
+                LOG.warning("No se pudo auditar el mensaje rechazado: %s", error)
+
+    def abrir_sobre(self, valor, topic):
+        """Mensaje en claro listo para el gestor, o None si se rechaza.
+
+        Regla: si la estación tiene clave, todo lo que envía debe ir cifrado con
+        ella. Las solicitudes del FO van en claro (enunciado, p. 5).
+        """
+        if not isinstance(valor, dict):
+            return valor
+        ws_id = valor.get("ws_id")
+        clave_ws = self.registro.clave_de(ws_id) if isinstance(ws_id, str) else None
+        if "cifrado" in valor:
+            if clave_ws is None:
+                if self.registro.revocada(ws_id):
+                    # Esperado: el Engine aún cifra con la clave vieja hasta que su
+                    # Monitor le avisa (siguiente PING). No es una incidencia.
+                    LOG.debug("Mensaje de %s con una clave ya revocada: se descarta", ws_id)
+                else:
+                    self._rechazar_mensaje(ws_id, "SIN_CLAVE")
+                return None
+            try:
+                mensaje = descifrar(clave_ws, valor["cifrado"])
+            except MensajeNoValido:
+                self._rechazar_mensaje(ws_id, "NO_DESCIFRA")
+                return None
+            if mensaje.get("ws_id") != ws_id:
+                self._rechazar_mensaje(ws_id, "WS_NO_COINCIDE")
+                return None
+            if self.registro.marcar_incidencia(ws_id, ""):
+                LOG.info("Comunicación con WS %s restablecida", ws_id, extra={"color": "verde"})
+            return mensaje
+        de_la_ws = topic == TOPIC_EVENTOS_WS or valor.get("origen") == "WS"
+        if de_la_ws and clave_ws is not None:
+            self._rechazar_mensaje(ws_id, "EN_CLARO")
+            return None
+        return valor
+
     def _procesar_registro_kafka(self, registro):
         try:
+            valor = self.abrir_sobre(registro.value, registro.topic)
+            if valor is None:
+                return
             if registro.topic == TOPIC_PETICIONES:
                 # registro.timestamp: milisegundos desde 1970 en que Kafka lo
                 # guardó (hora del broker, ver CONFIG_TOPICS en kafka_utils).
                 antiguedad_s = time.time() - registro.timestamp / 1000
-                self.gestor.procesar_peticion(registro.value, antiguedad_s)
+                self.gestor.procesar_peticion(valor, antiguedad_s)
             else:
-                self.gestor.procesar_evento(registro.value)
+                self.gestor.procesar_evento(valor)
         except (sqlite3.Error, ValueError, TypeError, AttributeError):
             # Un mensaje mal formado no debe parar la lectura de los demás.
             LOG.exception("Error procesando un mensaje de %s", registro.topic)

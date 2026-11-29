@@ -53,6 +53,8 @@ RECHAZOS_CREDENCIAL = {
     "CREDENCIAL_INVALIDA": "la credencial no es válida: baja y alta (opciones 2 y 1)",
     "CREDENCIAL_CADUCADA": "la credencial ha caducado: baja y alta (opciones 2 y 1)",
     "AUTENTICACION_REQUERIDA": "CENTRAL exige credencial: opción 1 del menú",
+    # No cierra la sesión (llega como respuesta al PING), pero también pide el menú.
+    "CLAVE_REVOCADA": "la clave de cifrado ha sido revocada: opción 3 del menú",
 }
 
 
@@ -270,7 +272,17 @@ def mantener_sesion(conexion, ws_id, ubicacion, parada, intervalo=2.0, timeout=3
             restante = proximo_ping - time.monotonic()
             if restante <= 0:
                 respuesta = canal.peticion(f"PING#{ws_id}")
-                if respuesta != "OK":
+                if respuesta == "KO#CLAVE_REVOCADA" and credenciales is not None:
+                    # La sesión sigue abierta (CENTRAL ve la estación FUERA DE
+                    # SERVICIO): el Engine descarta la clave y se espera a la
+                    # opción 3 del menú para obtener una nueva.
+                    if credenciales.rechazo != "CLAVE_REVOCADA":
+                        credenciales.rechazo = "CLAVE_REVOCADA"
+                        credenciales.descartar_clave()
+                        LOG.warning("CENTRAL ha revocado la clave de cifrado: %s",
+                                    RECHAZOS_CREDENCIAL["CLAVE_REVOCADA"],
+                                    extra={"color": "rojo"})
+                elif respuesta != "OK":
                     raise ErrorProtocolo(f"Respuesta a PING inesperada: {respuesta!r}")
                 # Cada 2 s: solo con --verbose, para no tapar el resto de mensajes.
                 LOG.debug("Latido confirmado: %s", ws_id)

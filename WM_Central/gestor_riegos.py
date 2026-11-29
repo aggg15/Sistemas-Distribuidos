@@ -268,7 +268,8 @@ class GestorRiegos:
     # --- Órdenes de CENTRAL (punto 11 del enunciado) -------------------------
 
     def ordenar(self, accion, ws_id=None, duracion_s=None):
-        """accion: INICIAR, BLOQUEAR o ACTIVAR, sobre una estación o todas (ws_id=None)."""
+        """accion: INICIAR, BLOQUEAR, ACTIVAR o REVOCAR, sobre una estación o todas
+        (ws_id=None; el panel no deja revocar todas a la vez)."""
         destinos = [ws_id] if ws_id is not None else self.registro.ids()
         for destino in destinos:
             if accion == "INICIAR":
@@ -283,8 +284,29 @@ class GestorRiegos:
                 self.publicar(TOPIC_ORDENES, {"tipo": accion, "ws_id": destino}, destino)
                 if bloquear:
                     self.interrumpir(destino, "BLOQUEO")
+            elif accion == "REVOCAR":
+                self.revocar(destino)
             else:
                 raise ValueError(f"Acción desconocida: {accion}")
+
+    def revocar(self, ws_id):
+        """Restaurar (revocar) las claves de una WS ante una supuesta vulnerabilidad.
+
+        El riego en curso se corta antes (la orden PARAR aún va cifrada con la
+        clave vieja); después la WS queda fuera de servicio hasta que su Monitor
+        se autentique de nuevo desde el menú y reciba una clave nueva.
+        """
+        self.interrumpir(ws_id, "BLOQUEO")
+        if not self.registro.revocar(ws_id):
+            LOG.warning("[%s] No tiene clave que revocar", ws_id)
+            return False
+        LOG.warning("[%s] Claves revocadas: FUERA DE SERVICIO hasta una nueva autenticación",
+                    ws_id, extra={"color": "rojo"})
+        try:
+            self.bd.insertar_auditoria("CENTRAL", "CLAVE_REVOCADA", "OK", origen_id=ws_id)
+        except (sqlite3.Error, ValueError) as error:
+            LOG.warning("No se pudo auditar la revocación de %s: %s", ws_id, error)
+        return True
 
     def publicar_estado_red(self):
         """Los operarios ven todas las estaciones y en qué estado están."""

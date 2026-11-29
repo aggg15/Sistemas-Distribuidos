@@ -3,8 +3,9 @@
 Usa solo la biblioteca estándar (http.server). Rutas:
   GET  /             página del panel (panel/index.html)
   GET  /api/estado   estaciones, últimos eventos y si hay conexión con Kafka
-  POST /api/orden    {"accion": "INICIAR"|"BLOQUEAR"|"ACTIVAR",
-                      "ws_id": "WS-04" o null para todas, "duracion_s": 30}
+  POST /api/orden    {"accion": "INICIAR"|"BLOQUEAR"|"ACTIVAR"|"REVOCAR",
+                      "ws_id": "WS-04" o null para todas (REVOCAR exige una),
+                      "duracion_s": 30}
 """
 
 from collections import deque
@@ -19,7 +20,7 @@ LOG = logging.getLogger("WM_Central")
 PAGINA = Path(__file__).resolve().parent / "panel" / "index.html"
 MAX_CUERPO = 10_000      # bytes: una orden es un JSON pequeño
 MAX_DURACION_S = 3600
-ACCIONES = ("INICIAR", "BLOQUEAR", "ACTIVAR")
+ACCIONES = ("INICIAR", "BLOQUEAR", "ACTIVAR", "REVOCAR")
 
 
 class RegistroEventos(logging.Handler):
@@ -53,6 +54,9 @@ def validar_orden(datos, estaciones):
     if accion not in ACCIONES:
         raise PeticionNoValida(f"Acción no válida: usa {', '.join(ACCIONES)}")
     ws_id = datos.get("ws_id")
+    if accion == "REVOCAR" and ws_id is None:
+        # El enunciado habla de las claves «de una WS específica».
+        raise PeticionNoValida("Las claves se revocan de una estación concreta")
     if ws_id is not None and ws_id not in estaciones:
         raise PeticionNoValida("La estación no existe")
     duracion_s = None

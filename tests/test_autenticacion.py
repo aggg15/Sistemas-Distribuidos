@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 
 from WM_Central import CentralTCP, SesionMonitor, credencial_caducada
@@ -183,6 +184,28 @@ class PruebasMonitorConCredencial(unittest.TestCase):
         self.credenciales.reautenticar.set()  # opción 3 del menú
         self.assertTrue(self.credenciales.autenticada.wait(3))
         self.assertEqual(self.credenciales.clave()[1], self.clave_en_bd())
+
+    def test_revocacion_desde_central_y_nueva_clave_desde_el_menu(self):
+        self.credenciales.guardar(CREDENCIAL)
+        self.monitor()
+        self.assertTrue(self.credenciales.autenticada.wait(3))
+        vieja = self.credenciales.clave()[1]
+        with self.assertLogs("WM_Central", "WARNING"), self.assertLogs("WM_WS_M", "WARNING"):
+            self.assertTrue(self.central.gestor.revocar("WS-01"))
+            limite = time.monotonic() + 3
+            while self.credenciales.rechazo != "CLAVE_REVOCADA" and time.monotonic() < limite:
+                time.sleep(0.02)
+        self.assertEqual(self.credenciales.rechazo, "CLAVE_REVOCADA")
+        self.assertIsNone(self.credenciales.clave()[1], "el Engine recibirá REVOCADA")
+        self.assertTrue(self.central.registro.estado()["WS-01"]["conectada"],
+                        "la sesión sigue abierta")
+        self.credenciales.autenticada.clear()
+        self.credenciales.reautenticar.set()  # opción 3 del menú
+        self.assertTrue(self.credenciales.autenticada.wait(3))
+        nueva = self.credenciales.clave()[1]
+        self.assertNotEqual(nueva, vieja)
+        self.assertEqual(nueva, self.clave_en_bd())
+        self.assertIsNone(self.credenciales.rechazo)
 
     def test_la_credencial_se_guarda_fuera_del_codigo_y_se_borra_en_la_baja(self):
         self.credenciales.guardar(CREDENCIAL)

@@ -166,6 +166,25 @@ servicios, 4 = auditoría, despliegue y memoria).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issues #9 y #10 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «vale, pues seguimos» (continuar la ruta de seguridad con el
+cifrado de Kafka y la revocación de claves).
+
+**Resultado:**
+
+- #9: sobre `{"ws_id", "cifrado"}` en `wm.ordenes`, `wm.eventos_ws` y las
+  solicitudes de la WS; misma regla de rechazo en CENTRAL y en el Engine,
+  mensajes de «no comprensibles»/«restablecida» solo en el cambio, auditoría
+  `MENSAJE_RECHAZADO` y opción del menú del Engine para simular una clave errónea.
+- #10: acción `REVOCAR` en el gestor y botón en el panel; `KO#CLAVE_REVOCADA`
+  en el PING sin cerrar la sesión; el Monitor descarta la clave y espera a la
+  opción 3 del menú.
+- `tests/test_cifrado_kafka.py` (11 pruebas) y una prueba de extremo a extremo
+  de la revocación con Monitor y CENTRAL reales por TLS.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

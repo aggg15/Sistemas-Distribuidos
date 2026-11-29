@@ -154,7 +154,7 @@ ejecuta dentro de un `ssl.SSLSocket`.
 | Petición del Monitor | Respuesta de CENTRAL |
 |---|---|
 | `AUTENTICAR#<ws_id>#<credencial>` | `OK#<ws_id>#<clave>` · `KO#WS_NO_REGISTRADA` · `KO#WS_DADA_DE_BAJA` · `KO#CREDENCIAL_INVALIDA` · `KO#CREDENCIAL_CADUCADA` · `KO#ID_EN_USO` · `KO#ERROR_BD` |
-| `PING#<ws_id>` | `OK` · `KO#CLAVE_REVOCADA` (y cierre de la sesión) |
+| `PING#<ws_id>` | `OK` · `KO#CLAVE_REVOCADA` (la sesión sigue abierta, ver §3.4) |
 | `AVERIA#<ws_id>` / `RESUELTA#<ws_id>` | `OK` |
 | `REGISTRO#<ws_id>#<ubicacion>` | `KO#AUTENTICACION_REQUERIDA`. Solo se admite con `--sin-seguridad` (compatibilidad R1, pruebas). |
 
@@ -195,6 +195,30 @@ Dentro del token va el mensaje JSON de Release 1 sin cambios. Se cifran
 solicitudes de `wm.peticiones` con origen WS. Siguen en claro las solicitudes y
 notificaciones del FO (p. 5) y `wm.estado_red` (decisión D8). Órdenes nuevas
 para el clima: `PARADA_CLIMA` y `REANUDAR_CLIMA` ([#15](https://github.com/aggg15/Sistemas-Distribuidos/issues/15)).
+
+Implementado en [#9](https://github.com/aggg15/Sistemas-Distribuidos/issues/9) y [#10](https://github.com/aggg15/Sistemas-Distribuidos/issues/10):
+
+- **Regla única en los dos extremos:** si la estación tiene clave, todo lo
+  suyo va cifrado con ella. CENTRAL (`abrir_sobre`) y el Engine rechazan un
+  sobre que no descifra, un mensaje en claro de una estación con clave y un
+  sobre cuyo `ws_id` interior no coincide con el exterior (suplantación). Sin
+  clave (`--sin-seguridad`) todo sigue en claro como en Release 1. Con
+  seguridad, CENTRAL no envía órdenes a una estación sin clave.
+- **Mensajes de la guía:** CENTRAL muestra «Imposible conectar con WS X.
+  Mensajes no comprensibles» y el Engine «Mensajes con WM_Central no
+  comprensibles», solo al empezar el problema (no en cada mensaje), y «…
+  restablecida» al resolverse. CENTRAL lo audita como `MENSAJE_RECHAZADO` y el
+  panel lo enseña en el detalle de la estación.
+- **Simulación desde el menú del Engine:** opción 6 «Simular clave errónea»
+  (cifra y descifra con otra clave al azar) y 7 «Restaurar la clave correcta».
+- **Revocación** (botón «Revocar claves» del panel, solo de una estación):
+  CENTRAL corta el riego en curso, borra `clave_cifrado`, audita
+  `CLAVE_REVOCADA` y deja la WS FUERA_SERVICIO. La sesión TLS **no** se cierra:
+  el siguiente `PING` responde `KO#CLAVE_REVOCADA`, el Monitor descarta la clave
+  (el Engine recibe `REVOCADA`) y avisa de que use la opción 3 del menú. Al
+  reautenticarse recibe una clave nueva y la estación vuelve a DISPONIBLE. Lo
+  que el Engine aún envíe con la clave vieja en ese segundo se descarta sin
+  alarma.
 
 ### 3.5 API_Central (prefijo `/api/v1`) — [#12](https://github.com/aggg15/Sistemas-Distribuidos/issues/12), [#16](https://github.com/aggg15/Sistemas-Distribuidos/issues/16), [#17](https://github.com/aggg15/Sistemas-Distribuidos/issues/17), [#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18)
 
