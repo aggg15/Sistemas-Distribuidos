@@ -296,6 +296,29 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issue #23 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #23».
+
+**Resultado:**
+
+- Dashboard del Front sobre API_Central v1: estaciones (estado y motivo,
+  conexión, registro, token sin su valor, comunicación, alerta), riegos en
+  curso, operarios, clima y alertas de WM_W, mensajes de WM_W, errores y
+  avisos, todos los mensajes de CENTRAL y una sección de auditoría que
+  aparecerá con #18. Indicador de WM_W según la última lectura recibida.
+- Se mantiene la decisión D7: el Front es de solo consulta, aunque el Issue
+  proponía acciones; las órdenes siguen en el panel de CENTRAL.
+- 6 pruebas nuevas en `WM_Front/test/front.test.js` para las funciones de
+  texto y filtrado del dashboard.
+- Prueba en el navegador con una CENTRAL local (sin Kafka) y datos enviados
+  por la API, incluida una ubicación y una ciudad con HTML, que se muestran
+  como texto. Vista móvil sin desplazamiento horizontal de la página. La
+  prueba destapó que la consulta a la auditoría, aún inexistente, daba un 404
+  cada 2 s: ahora se reintenta cada 30 s.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

@@ -66,8 +66,13 @@ body {
   align-content: start;
 }
 @media (min-width: 1100px) {
-  .contenido { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-  .contenido > .tarjeta:first-child { grid-column: 1 / -1; }
+  .contenido { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .contenido > .tarjeta.ancha { grid-column: 1 / -1; }
+}
+/* En el móvil, menos relleno para que quepan más columnas antes de desplazar. */
+@media (max-width: 600px) {
+  .cabecera, .contenido { padding-left: 12px; padding-right: 12px; }
+  th, td { padding: 6px 8px; }
 }
 
 .tarjeta {
@@ -90,7 +95,7 @@ td.vacio { color: var(--tenue); font-style: italic; }
 tbody tr:last-child td { border-bottom: none; }
 
 .estado {
-  display: inline-block; min-width: 118px; padding: 2px 8px; border-radius: 4px;
+  display: inline-block; min-width: 118px; white-space: nowrap; padding: 2px 8px; border-radius: 4px;
   font-size: 12px; font-weight: 600; text-align: center;
 }
 .estado.DISPONIBLE { background: var(--verde); color: var(--verde-texto); }
@@ -109,6 +114,7 @@ tbody tr:last-child td { border-bottom: none; }
   background: var(--consola); color: var(--consola-texto);
   font-family: var(--mono); font-size: 12.5px;
 }
+.consola.corta { max-height: 200px; }
 .consola li { padding: 1px 0; white-space: pre-wrap; word-break: break-word; }
 .consola li.WARNING { color: #f2cc60; }
 .consola li.ERROR, .consola li.CRITICAL { color: #ff8a8a; }

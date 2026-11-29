@@ -17,32 +17,33 @@
     <div class="indicadores">
       <span class="indicador" id="ind-api"><i></i>API_Central</span>
       <span class="indicador" id="ind-kafka"><i></i>Kafka</span>
-      <span class="reloj" id="actualizado">Sin datos</span>
+      <span class="indicador" id="ind-wmw"><i></i>WM_W</span>
+      <span class="reloj" id="actualizado" aria-live="polite">Sin datos</span>
     </div>
   </header>
 
-  <div class="aviso" id="aviso" hidden></div>
+  <div class="aviso" id="aviso" role="alert" hidden></div>
 
   <main class="contenido">
-    <section class="tarjeta">
+    <section class="tarjeta ancha" aria-labelledby="t-estaciones">
       <div class="tarjeta-cabecera">
-        <h2>Estaciones de riego</h2>
+        <h2 id="t-estaciones">Estaciones de riego</h2>
         <span class="resumen" id="resumen"></span>
       </div>
       <div class="tabla-desplazable">
         <table>
-          <thead><tr id="cabecera-estaciones"></tr></thead>
-          <tbody id="estaciones">
-            <tr><td class="vacio">Cargando…</td></tr>
-          </tbody>
+          <thead>
+            <tr><th>Estación</th><th>Ubicación</th><th>Estado</th><th>Conexión</th>
+                <th>Registro</th><th>Token (clave)</th><th>Comunicación</th>
+                <th>Alerta clima</th><th class="num">Agua total (l)</th></tr>
+          </thead>
+          <tbody id="estaciones"><tr><td class="vacio" colspan="9">Cargando…</td></tr></tbody>
         </table>
       </div>
     </section>
 
-    <section class="tarjeta">
-      <div class="tarjeta-cabecera">
-        <h2>Riegos en curso</h2>
-      </div>
+    <section class="tarjeta" aria-labelledby="t-riegos">
+      <div class="tarjeta-cabecera"><h2 id="t-riegos">Riegos en curso</h2></div>
       <div class="tabla-desplazable">
         <table>
           <thead>
@@ -55,16 +56,66 @@
       </div>
     </section>
 
-    <section class="tarjeta">
-      <div class="tarjeta-cabecera">
-        <h2>Mensajes y errores de CENTRAL</h2>
+    <section class="tarjeta" aria-labelledby="t-operarios">
+      <div class="tarjeta-cabecera"><h2 id="t-operarios">Operarios</h2></div>
+      <div class="tabla-desplazable">
+        <table>
+          <thead>
+            <tr><th>Operario</th><th>Nombre</th><th>Última actividad</th>
+                <th class="num">Riegos</th><th>Regando ahora</th></tr>
+          </thead>
+          <tbody id="operarios"></tbody>
+        </table>
       </div>
+    </section>
+
+    <section class="tarjeta" aria-labelledby="t-clima">
+      <div class="tarjeta-cabecera">
+        <h2 id="t-clima">Clima y alertas (WM_W)</h2>
+        <span class="resumen" id="resumen-clima"></span>
+      </div>
+      <div class="tabla-desplazable">
+        <table>
+          <thead>
+            <tr><th>Estación</th><th>Ciudad</th><th class="num">Temp. (°C)</th>
+                <th>Tiempo</th><th>Lectura</th><th>Alerta</th></tr>
+          </thead>
+          <tbody id="clima"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="tarjeta" aria-labelledby="t-wmw">
+      <div class="tarjeta-cabecera"><h2 id="t-wmw">Mensajes de WM_W</h2></div>
+      <ol class="consola corta" id="mensajes-wmw"></ol>
+    </section>
+
+    <section class="tarjeta" aria-labelledby="t-errores">
+      <div class="tarjeta-cabecera"><h2 id="t-errores">Errores y avisos</h2></div>
+      <ol class="consola corta" id="errores"></ol>
+    </section>
+
+    <section class="tarjeta" aria-labelledby="t-auditoria" id="seccion-auditoria" hidden>
+      <div class="tarjeta-cabecera"><h2 id="t-auditoria">Auditoría reciente</h2></div>
+      <div class="tabla-desplazable">
+        <table>
+          <thead>
+            <tr><th>Fecha</th><th>Origen</th><th>IP</th><th>Acción</th><th>Resultado</th></tr>
+          </thead>
+          <tbody id="auditoria"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="tarjeta ancha" aria-labelledby="t-eventos">
+      <div class="tarjeta-cabecera"><h2 id="t-eventos">Todos los mensajes de CENTRAL</h2></div>
       <ol class="consola" id="eventos"></ol>
     </section>
   </main>
 
   <footer class="pie">
-    Front de solo consulta: las órdenes (bloquear, activar, restaurar claves) se dan desde WM_Central.
+    Front público de solo consulta: las órdenes (iniciar riegos, bloquear, activar, revocar claves)
+    se dan desde el panel de WM_Central. Nunca se muestran claves ni credenciales.
   </footer>
 </div>
 </body>
