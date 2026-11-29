@@ -258,6 +258,25 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issue #20 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #20».
+
+**Resultado:**
+
+- `WM_W/localizaciones.py`: ciudades por estación en `data/localizaciones.json`
+  (fuera de Git), releídas cuando cambian la fecha de modificación o el tamaño
+  del fichero y escritas de forma atómica. Un fichero con errores no borra las
+  ciudades: se avisa una vez y se mantienen las anteriores.
+- `WM_W/WM_W.py` (primera versión): menú para ver las estaciones de CENTRAL
+  (`GET /api/v1/estaciones`) con su ciudad, asignar o cambiar una ciudad
+  (comprobada antes en OpenWeather: si no existe no se guarda) y quitarla.
+- `tests/test_localizaciones.py` (10 pruebas). Prueba manual del menú con la
+  entrada redirigida, que destapó un carácter («→») que la consola de Windows
+  no puede escribir.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)
