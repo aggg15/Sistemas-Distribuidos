@@ -13,6 +13,7 @@ Rutas (prefijo /api/v1). Consultas GET públicas (#12):
   /riegos?activos=1       riegos en curso (sin el parámetro: historial)
   /riegos/{id}            un riego
   /eventos                últimos mensajes de CENTRAL
+  /auditoria              auditoría con filtros (#18)
   /alertas · /clima       alertas activas y últimas lecturas de WM_W
 
 WM_W (#17), con «Authorization: Bearer <WM_W_TOKEN>»:
@@ -30,6 +31,8 @@ import logging
 import re
 import threading
 import urllib.parse
+
+from common.auditoria import ACCIONES  # noqa: E402
 
 LOG = logging.getLogger("WM_Central")
 
@@ -72,6 +75,7 @@ class ApiCentral:
             ("GET", r"/riegos", self.riegos),
             ("GET", r"/riegos/([^/]+)", self.riego),
             ("GET", r"/eventos", self.listar_eventos),
+            ("GET", r"/auditoria", self.listar_auditoria),
             ("GET", r"/alertas", self.alertas),
             ("PUT", r"/alertas/([^/]+)", self.activar_alerta),
             ("DELETE", r"/alertas/([^/]+)", self.cancelar_alerta),
@@ -255,6 +259,38 @@ class ApiCentral:
 
     def listar_eventos(self, _peticion):
         return {"eventos": self.eventos.ultimos() if self.eventos is not None else []}
+
+    # --- Auditoría (Issue #18) ----------------------------------------------
+
+    def listar_auditoria(self, peticion):
+        """GET /auditoria?desde=&hasta=&accion=&ws_id=&limite= (más recientes primero).
+
+        Pública, como el resto de consultas (decisión D13 de ARCHITECTURE.md):
+        la auditoría nunca guarda secretos (common/auditoria.py los filtra).
+        """
+        parametros = {clave: valores[-1] for clave, valores in peticion.parametros.items()}
+        for campo in ("desde", "hasta"):
+            if campo in parametros:
+                try:
+                    fecha = datetime.fromisoformat(parametros[campo].replace("Z", "+00:00"))
+                except ValueError:
+                    raise ErrorApi(400, f"{campo} debe ser una fecha ISO 8601") from None
+                # La BD guarda UTC: una fecha sin zona se toma como UTC.
+                if fecha.tzinfo is None:
+                    fecha = fecha.replace(tzinfo=timezone.utc)
+                parametros[campo] = fecha.astimezone(timezone.utc).isoformat(timespec="seconds")
+        try:
+            limite = int(parametros.get("limite", LIMITE_HISTORIAL))
+            if not 0 < limite <= 500:
+                raise ValueError
+        except ValueError:
+            raise ErrorApi(400, "limite debe ser un entero entre 1 y 500") from None
+        accion = parametros.get("accion")
+        if accion is not None and accion not in ACCIONES:
+            raise ErrorApi(400, "Acción de auditoría desconocida")
+        return {"auditoria": self.central.auditoria.consultar(
+            desde=parametros.get("desde"), hasta=parametros.get("hasta"), accion=accion,
+            ws_id=parametros.get("ws_id"), limite=limite)}
 
     # --- Clima y alertas (WM_W, Issue #17) -----------------------------------
 

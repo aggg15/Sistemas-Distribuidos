@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import queue
 import signal
+import socket
 import sys
 import threading
 import time
@@ -71,10 +72,26 @@ def formatear(notificacion):
     return f"{MARCAS.get(tipo, '[ ? ]')} {ws_id}: {notificacion.get('texto')}"
 
 
+def ip_hacia(servidor):
+    """IP de este PC en la red por la que se llega a «host:puerto», o None.
+
+    Un socket UDP con connect() no envía nada: solo elige la interfaz de salida.
+    CENTRAL la audita como «IP declarada» (el FO solo habla por Kafka, D9).
+    """
+    host, _, puerto_texto = servidor.rpartition(":")
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sonda:
+            sonda.connect((host or servidor, int(puerto_texto) if puerto_texto.isdigit() else 9092))
+            return sonda.getsockname()[0]
+    except (OSError, ValueError):
+        return None
+
+
 class Operario:
     def __init__(self, servidor_kafka, fo_id):
         self.servidor_kafka = servidor_kafka
         self.fo_id = fo_id
+        self._ip = None  # se calcula en la primera solicitud (resolver el nombre tarda)
         self.parada = threading.Event()
         self.listo = threading.Event()
         self.productor = None
@@ -82,6 +99,12 @@ class Operario:
         self.latido = LatidoCentral()
         self._en_curso = None          # peticion_id que se está siguiendo
         self._eventos = queue.Queue()  # notificaciones de esa petición
+
+    def ip(self):
+        """IP declarada en las solicitudes (None si no se puede averiguar)."""
+        if self._ip is None:
+            self._ip = ip_hacia(self.servidor_kafka) or ""
+        return self._ip or None
 
     # --- Kafka ---------------------------------------------------------------
 
@@ -162,6 +185,7 @@ class Operario:
             enviar(self.productor, TOPIC_PETICIONES, {
                 "tipo": "SOLICITUD", "peticion_id": peticion_id, "origen": "FO",
                 "fo_id": self.fo_id, "ws_id": ws_id, "duracion_s": duracion_s,
+                "ip": self.ip(),  # solo para la auditoría de CENTRAL (Release 2)
             }, clave=self.fo_id)
         except (KafkaError, OSError) as error:
             escribir(f"[ NO] No se pudo enviar la solicitud: {error}", "rojo")

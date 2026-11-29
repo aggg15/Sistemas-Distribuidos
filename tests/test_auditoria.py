@@ -3,13 +3,26 @@
 from datetime import datetime
 import json
 from pathlib import Path
+import socket
 import sqlite3
 import tempfile
+import threading
 import unittest
+from unittest import mock
+import urllib.request
 
+from api_central import ApiCentral
 from common.auditoria import ACCIONES, OCULTO, Auditoria, limpiar
 from common.base_datos import BaseDatos
+from common.protocolo import Canal
+from common.topics import TOPIC_EVENTOS_WS, TOPIC_ORDENES
+from panel_web import RegistroEventos, crear_panel
 from WM_Central import CentralTCP, SesionMonitor
+
+try:
+    from WM_WS_E import EstacionSimulada
+except ImportError:  # kafka-python no instalado
+    EstacionSimulada = None
 
 try:
     from tests.test_autenticacion import CREDENCIAL, dar_de_alta
@@ -132,6 +145,132 @@ class PruebasAuditoria(unittest.TestCase):
             self.assertIn(accion, ACCIONES)
 
 
+@unittest.skipIf(EstacionSimulada is None, "Requiere kafka-python")
+class PruebasEventosAuditados(unittest.TestCase):
+    """Escenario de punta a punta (Issue #18): cada evento que pide el enunciado
+    (p. 4, punto 4) queda auditado, con la IP de la WS y la declarada por el FO."""
+
+    IP_WS = "10.0.0.7"
+    IP_FO = "192.168.1.20"
+
+    def setUp(self):
+        temporal = tempfile.TemporaryDirectory()
+        self.addCleanup(temporal.cleanup)
+        self.carpeta = Path(temporal.name)
+        self.central = CentralTCP(timeout=1, ruta_bd=f"{temporal.name}/wm.db")
+        self.central.bd.registrar_estacion("WS-01", "Parque")
+        self.central.bd.guardar_operario("FO1", "Ana")
+        self.publicado = []
+        self.engine = EstacionSimulada(self._publicar, medir_caudal=lambda: 12.0)
+        self.engine.responder_monitor("ID#WS-01")
+        self.central.gestor.publicar = self._publicar
+
+    def _publicar(self, topic, mensaje, clave=None):
+        """Bus en memoria: órdenes al Engine y eventos del Engine a CENTRAL."""
+        self.publicado.append((topic, mensaje))
+        if topic == TOPIC_ORDENES:
+            self.engine.procesar_orden(mensaje)
+        elif topic == TOPIC_EVENTOS_WS:
+            self.central.gestor.procesar_evento(mensaje)
+        return True
+
+    def acciones(self):
+        return [e["accion"] for e in reversed(self.central.bd.listar_auditoria(limite=500))]
+
+    def test_escenario_completo(self):
+        gestor = self.central.gestor
+        cliente, servidor = socket.socketpair()
+        self.addCleanup(cliente.close)
+        hilo = threading.Thread(target=self.central.atender, args=(servidor, (self.IP_WS, 50000)))
+        hilo.start()
+        canal = Canal(cliente, timeout=1)
+        canal.saludar()
+        self.assertEqual(canal.peticion("REGISTRO#WS-01#Parque"), "OK#WS-01")
+        gestor.auditar_cambios_estado()  # estado de partida
+
+        # Riego pedido por un operario (con su IP declarada) que termina por tiempo.
+        gestor.procesar_peticion({"tipo": "SOLICITUD", "peticion_id": "P1", "origen": "FO",
+                                  "fo_id": "FO1", "ws_id": "WS-01", "duracion_s": 2,
+                                  "ip": self.IP_FO})
+        gestor.auditar_cambios_estado()
+        for _ in range(2):
+            self.engine.avanzar_segundo()  # telemetría: no se audita
+        gestor.auditar_cambios_estado()
+        # Solicitud denegada (operario no registrado) con una IP no válida: se ignora.
+        gestor.procesar_peticion({"tipo": "SOLICITUD", "peticion_id": "P2", "origen": "FO",
+                                  "fo_id": "FO9", "ws_id": "WS-01", "duracion_s": 2,
+                                  "ip": "no-es-una-ip"})
+        # Fuga y resolución por el socket del Monitor.
+        self.assertEqual(canal.peticion("AVERIA#WS-01"), "OK")
+        self.assertEqual(canal.peticion("RESUELTA#WS-01"), "OK")
+        # Bloqueo y activación desde CENTRAL; error de BD al crear un riego.
+        gestor.ordenar("BLOQUEAR", "WS-01")
+        gestor.ordenar("ACTIVAR", "WS-01")
+        with mock.patch.object(self.central.bd, "crear_riego",
+                               side_effect=sqlite3.OperationalError("disk I/O error")), \
+                self.assertLogs("WM_Central", "ERROR"):
+            gestor.ordenar("INICIAR", "WS-01", 5)
+        canal.cerrar()
+        hilo.join(timeout=2)
+
+        acciones = self.acciones()
+        for accion in ("WS_CONECTADA", "RIEGO_SOLICITADO", "RIEGO_INICIADO", "WS_CAMBIO_ESTADO",
+                       "RIEGO_FINALIZADO", "RIEGO_DENEGADO", "FUGA", "FUGA_RESUELTA",
+                       "WS_BLOQUEADA", "WS_ACTIVADA", "ERROR", "WS_DESCONECTADA"):
+            self.assertIn(accion, acciones)
+        eventos = self.central.bd.listar_auditoria(limite=500)
+        de_la_ws = [e for e in eventos if e["accion"] in ("WS_CONECTADA", "FUGA", "FUGA_RESUELTA",
+                                                          "WS_DESCONECTADA")]
+        self.assertEqual({e["ip"] for e in de_la_ws}, {self.IP_WS}, "IP del socket del Monitor")
+        solicitud = next(e for e in eventos if e["accion"] == "RIEGO_SOLICITADO"
+                         and e["origen_tipo"] == "FO" and e["ip"])
+        self.assertEqual((solicitud["origen_id"], solicitud["ip"]), ("FO1", self.IP_FO))
+        self.assertTrue(solicitud["detalle"]["ip_declarada"])
+        denegada = next(e for e in eventos if e["detalle"].get("peticion_id") == "P2"
+                        and e["accion"] == "RIEGO_DENEGADO")
+        self.assertIsNone(denegada["ip"], "una IP declarada no válida no se guarda")
+        cambios = [(e["detalle"]["de"], e["detalle"]["a"]) for e in reversed(eventos)
+                   if e["accion"] == "WS_CAMBIO_ESTADO"]
+        self.assertEqual(cambios[:2], [("DISPONIBLE", "REGANDO"), ("REGANDO", "DISPONIBLE")])
+        finalizado = next(e for e in eventos if e["accion"] == "RIEGO_FINALIZADO")
+        self.assertEqual(finalizado["detalle"]["motivo"], "TIEMPO")
+        self.assertNotIn("TELEMETRIA", json.dumps(eventos), "la telemetría no se audita")
+        # El fichero JSONL tiene los mismos eventos que la BD.
+        self.assertEqual(len(leer_jsonl(self.carpeta / "auditoria.jsonl")), len(eventos))
+
+    def test_consulta_por_api_central(self):
+        auditoria = self.central.auditoria
+        auditoria.registrar("FUGA", "OK", "WS", "WS-01", self.IP_WS)
+        auditoria.registrar("AUTH_KO", "KO", "WS", "WS-02", "10.0.0.8", motivo="CREDENCIAL_INVALIDA")
+        api = ApiCentral(self.central)
+        codigo, datos = api.resolver("GET", "/api/v1/auditoria?accion=FUGA")
+        self.assertEqual((codigo, [e["origen_id"] for e in datos["auditoria"]]), (200, ["WS-01"]))
+        self.assertEqual(len(api.resolver("GET", "/api/v1/auditoria?ws_id=WS-02")[1]["auditoria"]), 1)
+        self.assertEqual(api.resolver("GET", "/api/v1/auditoria?desde=2999-01-01")[1]["auditoria"], [])
+        self.assertEqual(len(api.resolver("GET", "/api/v1/auditoria?desde=2020-01-01T00:00:00Z")
+                             [1]["auditoria"]), 2)
+        for consulta in ("accion=INVENTADA", "limite=0", "limite=abc", "desde=ayer"):
+            with self.subTest(consulta=consulta):
+                self.assertEqual(api.resolver("GET", f"/api/v1/auditoria?{consulta}")[0], 400)
+
+    def test_las_ordenes_del_panel_se_auditan_con_la_ip(self):
+        self.central.registro.registrar("WS-01", "Parque", sesion=object())
+        servidor = crear_panel(self.central, RegistroEventos(), host="127.0.0.1", puerto=0)
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        peticion = urllib.request.Request(
+            f"http://127.0.0.1:{servidor.server_address[1]}/api/orden", method="POST",
+            data=json.dumps({"accion": "BLOQUEAR", "ws_id": "WS-01"}).encode(),
+            headers={"Content-Type": "application/json"})
+        with self.assertLogs("WM_Central", "INFO"):
+            with urllib.request.urlopen(peticion, timeout=2) as respuesta:
+                self.assertEqual(respuesta.status, 200)
+        operacion = self.central.bd.listar_auditoria(accion="API_OPERACION")[0]
+        self.assertEqual((operacion["origen_tipo"], operacion["ip"], operacion["detalle"]["operacion"]),
+                         ("API", "127.0.0.1", "BLOQUEAR"))
+
+
 @unittest.skipUnless(HAY_CRYPTOGRAPHY, "Hace falta cryptography (requirements.txt)")
 class PruebasAuditoriaDeCentral(unittest.TestCase):
     def test_central_escribe_auditoria_jsonl_junto_a_la_bd(self):
@@ -143,7 +282,8 @@ class PruebasAuditoriaDeCentral(unittest.TestCase):
             clave = sesion.procesar(f"AUTENTICAR#WS-04#{CREDENCIAL}").split("#")[2]
             eventos = leer_jsonl(Path(carpeta) / "auditoria.jsonl")
             self.assertEqual([(e["accion"], e["ip"]) for e in eventos],
-                             [("AUTH_OK", "10.0.0.7"), ("CLAVE_EMITIDA", "10.0.0.7")])
+                             [("AUTH_OK", "10.0.0.7"), ("CLAVE_EMITIDA", "10.0.0.7"),
+                              ("WS_CONECTADA", "10.0.0.7")])
             texto = (Path(carpeta) / "auditoria.jsonl").read_text(encoding="utf-8")
             self.assertNotIn(CREDENCIAL, texto)
             self.assertNotIn(clave, texto)

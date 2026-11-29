@@ -337,6 +337,29 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-29 · Issue #18 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #18».
+
+**Resultado:**
+
+- CENTRAL audita conexiones y desconexiones, fugas, cambios de estado,
+  bloqueos y activaciones, solicitudes, denegaciones, inicio y fin de riego,
+  errores de Kafka y de BD y las órdenes del panel, con la IP del Monitor en
+  los eventos de la WS (tabla en ARCHITECTURE.md §3.7).
+- El FO añade su IP («declarada») a la `SOLICITUD`; CENTRAL la valida.
+- `GET /api/v1/auditoria` con filtros; decisión D13 (pública, sin secretos).
+- Prueba de punta a punta en `tests/test_auditoria.py` con CENTRAL, un
+  Monitor por socket, el Engine simulado y solicitudes de FO: aparecen todos
+  los eventos del enunciado, las IPs correctas y nada de telemetría.
+- Al ejecutar las pruebas salieron dos problemas que ya están corregidos: la
+  IP del FO se calculaba al crear el operario (resolver un nombre que no
+  existe tardaba segundos; ahora se calcula en la primera solicitud) y una
+  prueba borraba la BD mientras otro hilo aún escribía la auditoría (en
+  Windows no se puede borrar un fichero abierto).
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

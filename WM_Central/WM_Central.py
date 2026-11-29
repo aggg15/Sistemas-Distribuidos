@@ -372,6 +372,7 @@ class SesionMonitor:
         if nueva:
             # La clave nunca se registra: solo que se ha emitido.
             self._auditar("CLAVE_EMITIDA", "OK", ws_id)
+        self._auditar("WS_CONECTADA", "OK", ws_id)
         return f"OK#{ws_id}#{clave}"
 
     def _interrumpir_riego(self, motivo):
@@ -409,6 +410,7 @@ class SesionMonitor:
                 return f"KO#{rechazo}"
             self.ws_id = ws_id
             LOG.info("Monitor conectado: %s | %s", ws_id, ubicacion, extra={"color": "verde"})
+            self._auditar("WS_CONECTADA", "OK", ws_id, {"modo": "REGISTRO_R1"})
             return f"OK#{ws_id}"
 
         if len(campos) != 2 or campos[1] != self.ws_id:
@@ -424,6 +426,7 @@ class SesionMonitor:
             self.registro.avisar_averia(self.ws_id, self, operacion == "AVERIA")
             LOG.info("%s: %s", self.ws_id, operacion,
                      extra={"color": "rojo" if operacion == "AVERIA" else "verde"})
+            self._auditar("FUGA" if operacion == "AVERIA" else "FUGA_RESUELTA", "OK", self.ws_id)
             if operacion == "AVERIA":
                 self._interrumpir_riego("FUGA")
             return "OK"
@@ -433,6 +436,7 @@ class SesionMonitor:
         if self.ws_id is not None:
             self.registro.desconectar(self.ws_id, self)
             LOG.info("Monitor desconectado: %s", self.ws_id, extra={"color": "amarillo"})
+            self._auditar("WS_DESCONECTADA", "OK", self.ws_id)
             self._interrumpir_riego("DESCONEXION")
 
 
@@ -502,6 +506,7 @@ class CentralTCP:
         # Importación aquí: sin --kafka, CENTRAL funciona sin tener kafka-python.
         from kafka.errors import KafkaError
         from common.kafka_utils import crear_consumidor, crear_productor
+        auditado = False  # el error de Kafka se audita al empezar, no en cada reintento
         while not self.parada.is_set():
             try:
                 if self.productor is None:
@@ -511,8 +516,13 @@ class CentralTCP:
                                               confirmacion_manual=True)
             except (KafkaError, OSError) as error:
                 LOG.warning("Kafka no disponible (%s). Reintento en 2 s", error)
+                if not auditado:
+                    self.auditoria.registrar("ERROR", "KO", "CENTRAL", componente="KAFKA",
+                                             broker=self.servidor_kafka, error=str(error))
+                    auditado = True
                 self.parada.wait(2)
                 continue
+            auditado = False
             LOG.info("Conectado a Kafka en %s", self.servidor_kafka, extra={"color": "verde"})
             try:
                 while not self.parada.is_set():
@@ -526,6 +536,9 @@ class CentralTCP:
                         consumidor.commit()
             except (KafkaError, OSError, ValueError) as error:
                 LOG.warning("Error leyendo de Kafka: %s", error)
+                self.auditoria.registrar("ERROR", "KO", "CENTRAL", componente="KAFKA",
+                                         broker=self.servidor_kafka, error=str(error))
+                auditado = True
             finally:
                 consumidor.close()
 
@@ -584,14 +597,17 @@ class CentralTCP:
                 self.gestor.procesar_peticion(valor, antiguedad_s)
             else:
                 self.gestor.procesar_evento(valor)
-        except (sqlite3.Error, ValueError, TypeError, AttributeError):
+        except (sqlite3.Error, ValueError, TypeError, AttributeError) as error:
             # Un mensaje mal formado no debe parar la lectura de los demás.
             LOG.exception("Error procesando un mensaje de %s", registro.topic)
+            self.auditoria.registrar("ERROR", "KO", "CENTRAL", componente="KAFKA_MENSAJE",
+                                     topic=registro.topic, error=f"{type(error).__name__}: {error}")
 
     def tareas_periodicas(self):
         siguiente_estado = 0.0
         while not self.parada.wait(0.5):
             self.gestor.revisar_plazos()
+            self.gestor.auditar_cambios_estado()
             # Sin productor no hay a dónde enviarlo: se evita un aviso cada 2 s.
             if self.productor is not None and time.monotonic() >= siguiente_estado:
                 self.gestor.publicar_estado_red()

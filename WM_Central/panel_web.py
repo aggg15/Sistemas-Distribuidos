@@ -167,6 +167,9 @@ def crear_manejador(central, eventos, origen_cors=None, token_wm_w=None):
                 self._json(400, {"error": str(error)})
                 return
             LOG.info("Panel: orden %s sobre %s", accion, ws_id or "todas las estaciones")
+            central.auditoria.registrar("API_OPERACION", "OK", "API", ws_id,
+                                        self.client_address[0], operacion=accion,
+                                        duracion_s=duracion_s, ruta="/api/orden")
             central.gestor.ordenar(accion, ws_id, duracion_s)
             self._json(200, {"ok": True})
 

@@ -42,6 +42,8 @@ class PruebasFichero(unittest.TestCase):
 class PruebasSeguimiento(unittest.TestCase):
     def setUp(self):
         self.operario = Operario("kafka:9092", "FO1")
+        # «kafka» no existe en el PC de pruebas: resolverlo tardaría en cada solicitud.
+        self.operario._ip = "10.0.0.5"
         self.enviadas = []
 
     def central_responde(self, *tipos):
@@ -63,6 +65,11 @@ class PruebasSeguimiento(unittest.TestCase):
             self.assertTrue(self.operario.solicitar("WS-04", 5))
         self.assertEqual(self.enviadas[0]["origen"], "FO")
         self.assertEqual(self.enviadas[0]["duracion_s"], 5)
+        self.assertEqual(self.enviadas[0]["ip"], "10.0.0.5", "IP declarada para la auditoría")
+
+    def test_ip_declarada(self):
+        self.assertEqual(WM_FO.ip_hacia("127.0.0.1:9092"), "127.0.0.1")
+        self.assertIsNone(WM_FO.ip_hacia("host.invalid:9092"))
 
     def test_denegado(self):
         with self.central_responde("PASO", "DENEGADO"):

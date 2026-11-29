@@ -360,9 +360,10 @@ class PruebasAveriaDesdeElMonitor(unittest.TestCase):
         central.gestor.ordenar("INICIAR", "WS-01", duracion_s=10)
         self.assertIsNotNone(engine.riego)
         self.assertEqual(canal.peticion("AVERIA#WS-01"), "OK")
-        # CENTRAL corta el riego en otro hilo: se espera a que quede cerrado en la BD.
+        # CENTRAL corta el riego en otro hilo: se espera a que quede cerrado en la
+        # BD y auditado (en Windows no se puede borrar la BD mientras se escribe).
         limite = time.monotonic() + 2
-        while (central.bd.listar_riegos()[0]["motivo_fin"] is None
+        while (not central.bd.listar_auditoria(accion="RIEGO_FINALIZADO")
                and time.monotonic() < limite):
             time.sleep(0.01)
         self.assertIsNone(engine.riego)

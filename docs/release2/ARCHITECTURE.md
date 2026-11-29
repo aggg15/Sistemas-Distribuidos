@@ -268,6 +268,7 @@ servidor HTTP del panel, puerto `--http`/`WM_HTTP_PORT`, 8080 por defecto):
 | `/api/v1/riegos?activos=1` | `{riegos: [riego]}` en curso; sin `activos` (o `0`), historial del más reciente al más antiguo (`limite`, 100 por defecto, máximo 1000) |
 | `/api/v1/riegos/{id}` | `{riego_id, ws_id, fo_id, origen, inicio, fin, duracion_s, volumen_l, motivo_fin, en_curso}` (+ `caudal_lpm` si está en curso) |
 | `/api/v1/eventos` | `{eventos: [{nivel, texto}]}`: últimos 100 mensajes de CENTRAL |
+| `/api/v1/auditoria` | `{auditoria: [{id, fecha, origen_tipo, origen_id, ip, accion, resultado, detalle}]}` con filtros `desde`, `hasta`, `accion`, `ws_id`, `limite` ([#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18), §3.7) |
 
 - Errores siempre en JSON `{"error": "…"}`: 404 (ruta o recurso inexistente),
   400 (parámetro no válido) y 405 (método aún no admitido en una ruta conocida;
@@ -370,8 +371,28 @@ Implementado en [#14](https://github.com/aggg15/Sistemas-Distribuidos/issues/14)
 - **Consulta con filtros:** `Auditoria.consultar(desde, hasta, accion, ws_id,
   limite)` y `scripts/gestionar_bd.py auditoria --accion AUTH_KO --ws WS-04
   --desde 2026-12-01`, con las fechas en hora de Madrid.
-- CENTRAL, el gestor de riegos y API_Central auditan ya a través de este
-  módulo; instrumentar el resto de eventos es [#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18).
+- CENTRAL, el gestor de riegos y API_Central auditan a través de este módulo.
+
+Eventos auditados, implementado en [#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18) (WM_Registry ya auditaba alta, baja,
+modificación y `AUTH_OK`/`AUTH_KO` con la IP del cliente):
+
+| Origen | Acciones | IP |
+|---|---|---|
+| WS (socket del Monitor) | `AUTH_OK`, `AUTH_KO`, `CLAVE_EMITIDA`, `WS_CONECTADA`, `WS_DESCONECTADA`, `FUGA`, `FUGA_RESUELTA`, `MENSAJE_RECHAZADO`; `RIEGO_INICIADO` (evento del Engine) | `getpeername()` del Monitor |
+| FO | `RIEGO_SOLICITADO`, `RIEGO_DENEGADO` | IP **declarada** en la `SOLICITUD` (`detalle.ip_declarada`) |
+| CENTRAL | `WS_CAMBIO_ESTADO` (`de`, `a`), `WS_BLOQUEADA`, `WS_ACTIVADA`, `CLAVE_REVOCADA`, `RIEGO_FINALIZADO`, `ERROR` (Kafka, BD, mensaje de Kafka que no se puede procesar) | — |
+| API | `API_OPERACION` (órdenes del panel, `POST /api/orden`) | cliente HTTP |
+| WM_W | `ALERTA_CLIMA`, `ALERTA_CANCELADA`, `AUTH_KO` (token no válido) | cliente HTTP |
+
+- El FO calcula su IP con un socket UDP «conectado» a Kafka (no envía nada;
+  solo elige la interfaz) y la añade a la `SOLICITUD` en el campo `ip`.
+  CENTRAL la acepta solo si es una IP válida y tolera que falte.
+- Los errores de Kafka se auditan al empezar, no en cada reintento; los
+  cambios de estado se detectan cada 0,5 s comparando con la vuelta anterior.
+- La telemetría de cada segundo no se audita.
+- `GET /api/v1/auditoria?desde=&hasta=&accion=&ws_id=&limite=` (más recientes
+  primero; fechas ISO 8601, sin zona se toman como UTC; límite 1–500; acción
+  del catálogo; errores 400). El Front muestra los últimos 20.
 
 ## 4. Decisiones técnicas
 
@@ -493,6 +514,14 @@ El FO solo habla por Kafka y CENTRAL no ve su IP. Se añade un campo `ip` a la
 «IP declarada». Detrás del NAT del laboratorio la IP declarada es privada y la
 observable sería la pública. La IP de la WS se toma de `getpeername()` del
 socket del Monitor.
+
+### D13. Auditoría consultable sin token — [#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18)
+
+`GET /api/v1/auditoria` es pública, como el resto de consultas, para que el
+Front (también público, D7) la muestre. Es aceptable porque la auditoría
+nunca guarda secretos (`common/auditoria.py` los filtra) y la API es de solo
+lectura. Lo que sí expone son las IPs de las WS y de los FO; en un despliegue
+real se protegería con el token de operación ([#16](https://github.com/aggg15/Sistemas-Distribuidos/issues/16)).
 
 ### D10. Modelo REST de alertas climáticas — [#17](https://github.com/aggg15/Sistemas-Distribuidos/issues/17), [#21](https://github.com/aggg15/Sistemas-Distribuidos/issues/21)
 
