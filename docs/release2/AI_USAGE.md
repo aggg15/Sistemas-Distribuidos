@@ -380,6 +380,31 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-30 · Limpieza del repositorio e Issue #16 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «Ahora si, revisa el estado del repositorio y que podemos hacer» y
+«Empieza por la limpieza y luego la #16».
+
+**Resultado:**
+
+- Revisión del estado: se cerraron con comentario las Issues ya implementadas
+  en el PR #53 (#4, #7–#10, #12, #14, #15, #17–#21, #27). La #23 sigue abierta
+  porque falta la parte de acciones de control. Se borraron las ramas ya
+  fusionadas y `origin/feat/r2-despliegue`, que era igual que `main`.
+  `.gitignore` excluye los PDF y el ejemplo de clase `SocketsSegurosPython/`.
+- API_Central: `PUT /estaciones/{ws_id}/estado`, `PUT /estaciones/estado`,
+  `POST /riegos` (202) y `DELETE /estaciones/{ws_id}/clave` con
+  `Authorization: Bearer <WM_API_TOKEN>`. Rechazos auditados como `AUTH_KO` y
+  operaciones como `API_OPERACION` con la IP del cliente.
+- `validar_orden` pasa a `api_central.py` para reutilizarla desde la API.
+- `WM_API_TOKEN` en `.env.example`, `docker-compose.yml`, el aviso de
+  `deploy/arrancar_aws.sh` y el arranque de CENTRAL.
+- 10 pruebas nuevas en `tests/test_api_central.py` (sin token, token erróneo o
+  de WM_W, validación, 404/409, efecto de cada operación, auditoría y que
+  `/api/orden` de R1 sigue funcionando).
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

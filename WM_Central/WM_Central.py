@@ -686,6 +686,9 @@ class CentralTCP:
         LOG.info("Panel web en http://localhost:%s", panel.server_address[1])
         if not os.getenv("WM_W_TOKEN"):
             LOG.warning("Sin WM_W_TOKEN: las rutas de WM_W de API_Central responderán 503")
+        if not os.getenv("WM_API_TOKEN"):
+            LOG.warning("Sin WM_API_TOKEN: las operaciones de control de API_Central "
+                        "responderán 503 (el panel web sigue funcionando)")
         return panel, eventos
 
     def servir(self):

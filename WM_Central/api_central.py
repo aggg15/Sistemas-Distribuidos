@@ -16,6 +16,12 @@ Rutas (prefijo /api/v1). Consultas GET públicas (#12):
   /auditoria              auditoría con filtros (#18)
   /alertas · /clima       alertas activas y últimas lecturas de WM_W
 
+Operaciones de control (#16), con «Authorization: Bearer <WM_API_TOKEN>»:
+  PUT    /estaciones/{ws_id}/estado  {"accion": "BLOQUEAR"|"ACTIVAR"}
+  PUT    /estaciones/estado          lo mismo sobre todas las estaciones
+  POST   /riegos                     {"ws_id", "duracion_s"} (202: falta el Engine)
+  DELETE /estaciones/{ws_id}/clave   revoca («restaura») sus claves
+
 WM_W (#17), con «Authorization: Bearer <WM_W_TOKEN>»:
   PUT    /alertas/{ws_id}  {"motivo", "ciudad", "temperatura_c", "condicion"}
   DELETE /alertas/{ws_id}  cancela la alerta (204, también si no había)
@@ -40,6 +46,36 @@ PREFIJO = "/api/v1"
 LIMITE_HISTORIAL = 100
 ESTADOS = ("DISPONIBLE", "REGANDO", "FUGA", "FUERA_SERVICIO", "DESCONECTADA")
 MAX_TEXTO = 100  # longitud máxima de cada campo de texto que envía WM_W
+MAX_DURACION_S = 3600
+ACCIONES_ORDEN = ("INICIAR", "BLOQUEAR", "ACTIVAR", "REVOCAR")
+
+
+class PeticionNoValida(Exception):
+    pass
+
+
+def validar_orden(datos, estaciones):
+    """Valida una orden de CENTRAL (panel de R1 y API_Central). Devuelve
+    (accion, ws_id, duracion_s) o lanza PeticionNoValida."""
+    if not isinstance(datos, dict):
+        raise PeticionNoValida("Se esperaba un objeto JSON")
+    accion = datos.get("accion")
+    if accion not in ACCIONES_ORDEN:
+        raise PeticionNoValida(f"Acción no válida: usa {', '.join(ACCIONES_ORDEN)}")
+    ws_id = datos.get("ws_id")
+    if accion == "REVOCAR" and ws_id is None:
+        # El enunciado habla de las claves «de una WS específica».
+        raise PeticionNoValida("Las claves se revocan de una estación concreta")
+    if ws_id is not None and ws_id not in estaciones:
+        raise PeticionNoValida("La estación no existe")
+    duracion_s = None
+    if accion == "INICIAR":
+        duracion_s = datos.get("duracion_s")
+        # bool es un int en Python: se descarta explícitamente.
+        if (not isinstance(duracion_s, int) or isinstance(duracion_s, bool)
+                or not 0 < duracion_s <= MAX_DURACION_S):
+            raise PeticionNoValida(f"Duración entre 1 y {MAX_DURACION_S} segundos")
+    return accion, ws_id, duracion_s
 
 
 class ErrorApi(Exception):
@@ -60,10 +96,11 @@ class Peticion:
 
 
 class ApiCentral:
-    def __init__(self, central, eventos=None, token_wm_w=None):
+    def __init__(self, central, eventos=None, token_wm_w=None, token_api=None):
         self.central = central
         self.eventos = eventos
         self.token_wm_w = token_wm_w
+        self.token_api = token_api
         self._clima = {}  # ws_id -> última lectura de WM_W (solo informativa)
         self._lock_clima = threading.Lock()
         # (método, patrón de la ruta, función). El patrón captura los parámetros.
@@ -71,8 +108,12 @@ class ApiCentral:
             ("GET", r"/estado", self.estado),
             ("GET", r"/estaciones", self.estaciones),
             ("GET", r"/estaciones/([^/]+)", self.estacion),
+            ("PUT", r"/estaciones/estado", self.cambiar_estado_todas),
+            ("PUT", r"/estaciones/([^/]+)/estado", self.cambiar_estado),
+            ("DELETE", r"/estaciones/([^/]+)/clave", self.revocar_clave),
             ("GET", r"/operarios", self.operarios),
             ("GET", r"/riegos", self.riegos),
+            ("POST", r"/riegos", self.iniciar_riego),
             ("GET", r"/riegos/([^/]+)", self.riego),
             ("GET", r"/eventos", self.listar_eventos),
             ("GET", r"/auditoria", self.listar_auditoria),
@@ -109,26 +150,31 @@ class ApiCentral:
                 resultado = funcion(peticion, *argumentos)
             except ErrorApi as error:
                 return error.codigo, {"error": error.texto}
+            if isinstance(resultado, tuple):  # (código, datos): 201, 202...
+                return resultado
             return (204, None) if resultado is None else (200, resultado)
         if existe:
             return 405, {"error": f"Método {metodo} no permitido en {PREFIJO}{ruta}"}
         return 404, {"error": "No encontrado"}
 
-    # --- Autenticación de WM_W ----------------------------------------------
+    # --- Autenticación (WM_W y operaciones de control) -----------------------
 
-    def _exigir_wm_w(self, peticion):
-        if not self.token_wm_w:
-            raise ErrorApi(503, "API de WM_W desactivada: CENTRAL no tiene WM_W_TOKEN")
+    def _exigir_token(self, peticion, esperado, variable, origen, quien):
+        if not esperado:
+            raise ErrorApi(503, f"API de {quien} desactivada: CENTRAL no tiene {variable}")
         esquema, _, token = (peticion.autorizacion or "").partition(" ")
         # compare_digest tarda lo mismo acierte o no: no da pistas del token.
-        if esquema != "Bearer" or not hmac.compare_digest(token.encode(),
-                                                          self.token_wm_w.encode()):
-            LOG.warning("Petición de WM_W rechazada: token no válido (IP %s)", peticion.ip)
-            self._auditar("AUTH_KO", "KO", None, peticion.ip, {"motivo": "TOKEN_WM_W"})
-            raise ErrorApi(401, "Token de WM_W no válido")
+        if esquema != "Bearer" or not hmac.compare_digest(token.encode(), esperado.encode()):
+            LOG.warning("Petición de %s rechazada: token no válido (IP %s)", quien, peticion.ip)
+            self.central.auditoria.registrar("AUTH_KO", "KO", origen, None, peticion.ip,
+                                             motivo=f"TOKEN_{origen}")
+            raise ErrorApi(401, f"Token de {quien} no válido")
 
-    def _auditar(self, accion, resultado, ws_id, ip, detalle):
-        self.central.auditoria.registrar(accion, resultado, "WM_W", ws_id, ip, **detalle)
+    def _exigir_wm_w(self, peticion):
+        self._exigir_token(peticion, self.token_wm_w, "WM_W_TOKEN", "WM_W", "WM_W")
+
+    def _exigir_operador(self, peticion):
+        self._exigir_token(peticion, self.token_api, "WM_API_TOKEN", "API", "operación")
 
     # --- Estaciones ---------------------------------------------------------
 
@@ -291,6 +337,94 @@ class ApiCentral:
         return {"auditoria": self.central.auditoria.consultar(
             desde=parametros.get("desde"), hasta=parametros.get("hasta"), accion=accion,
             ws_id=parametros.get("ws_id"), limite=limite)}
+
+    # --- Operaciones de control (Issue #16) ----------------------------------
+    #
+    # Mismo efecto que las órdenes del panel de R1 (GestorRiegos), pero con
+    # token y auditadas como API_OPERACION con la IP del cliente.
+
+    def _conectada_alguna_vez(self, ws_id):
+        """Las órdenes actúan sobre el registro en memoria de CENTRAL: una
+        estación dada de alta que no se ha conectado desde el arranque no está."""
+        self._existe(ws_id)
+        if ws_id not in self.central.registro.ids():
+            raise ErrorApi(409, "La estación no se ha conectado desde que arrancó CENTRAL")
+
+    def _orden(self, peticion, datos):
+        try:
+            return validar_orden(datos, self.central.registro.ids())
+        except PeticionNoValida as error:
+            raise ErrorApi(400, str(error)) from None
+
+    def _auditar_operacion(self, peticion, resultado, ws_id, operacion, ruta, **detalle):
+        self.central.auditoria.registrar("API_OPERACION", resultado, "API", ws_id, peticion.ip,
+                                         operacion=operacion, ruta=PREFIJO + ruta, **detalle)
+
+    @staticmethod
+    def _accion_de_estado(cuerpo):
+        if not isinstance(cuerpo, dict):
+            raise ErrorApi(400, "Se esperaba un objeto JSON")
+        accion = cuerpo.get("accion")
+        if accion not in ("BLOQUEAR", "ACTIVAR"):
+            raise ErrorApi(400, "accion debe ser BLOQUEAR o ACTIVAR")
+        return accion
+
+    def cambiar_estado(self, peticion, ws_id):
+        self._exigir_operador(peticion)
+        accion = self._accion_de_estado(peticion.cuerpo)
+        self._conectada_alguna_vez(ws_id)
+        self._auditar_operacion(peticion, "OK", ws_id, accion, f"/estaciones/{ws_id}/estado")
+        self.central.gestor.ordenar(accion, ws_id)
+        return self.estacion(peticion, ws_id)
+
+    def cambiar_estado_todas(self, peticion):
+        self._exigir_operador(peticion)
+        accion = self._accion_de_estado(peticion.cuerpo)
+        destinos = self.central.registro.ids()
+        self._auditar_operacion(peticion, "OK", None, accion, "/estaciones/estado")
+        self.central.gestor.ordenar(accion)
+        return {"accion": accion, "estaciones": destinos}
+
+    def iniciar_riego(self, peticion):
+        self._exigir_operador(peticion)
+        cuerpo = peticion.cuerpo
+        if not isinstance(cuerpo, dict):
+            raise ErrorApi(400, "Se esperaba un objeto JSON")
+        ws_id = cuerpo.get("ws_id")
+        if not isinstance(ws_id, str) or not ws_id:
+            raise ErrorApi(400, "Falta ws_id")
+        self._conectada_alguna_vez(ws_id)
+        _, _, duracion_s = self._orden(peticion, {"accion": "INICIAR", "ws_id": ws_id,
+                                                  "duracion_s": cuerpo.get("duracion_s")})
+        # Se comprueba antes para devolver el motivo: iniciar() solo da el id o None.
+        estado = self.estacion(peticion, ws_id)["estado"]
+        if estado != "DISPONIBLE":
+            self._auditar_operacion(peticion, "KO", ws_id, "INICIAR", "/riegos",
+                                    duracion_s=duracion_s, motivo=estado)
+            raise ErrorApi(409, f"La estación no está disponible ({estado})")
+        self._auditar_operacion(peticion, "OK", ws_id, "INICIAR", "/riegos",
+                                duracion_s=duracion_s)
+        self.central.auditoria.registrar("RIEGO_SOLICITADO", "OK", "CENTRAL", None,
+                                         ws_id=ws_id, duracion_s=duracion_s)
+        riego_id = self.central.gestor.iniciar(ws_id, duracion_s, "CENTRAL", ip=peticion.ip)
+        if riego_id is None:
+            raise ErrorApi(409, "No se pudo iniciar el riego (ver /api/v1/eventos)")
+        # 202: la orden ya está en Kafka, pero el riego empieza cuando el Engine lo confirma.
+        return 202, {"riego_id": riego_id, "ws_id": ws_id, "duracion_s": duracion_s,
+                     "estado": "SOLICITADO"}
+
+    def revocar_clave(self, peticion, ws_id):
+        self._exigir_operador(peticion)
+        self._conectada_alguna_vez(ws_id)
+        # Se comprueba antes: revocar() corta el riego en curso aunque no haya clave,
+        # y una petición rechazada no debe tener efectos.
+        if (not self.estacion(peticion, ws_id)["clave"]["vigente"]
+                or not self.central.gestor.revocar(ws_id)):
+            self._auditar_operacion(peticion, "KO", ws_id, "REVOCAR", f"/estaciones/{ws_id}/clave",
+                                    motivo="SIN_CLAVE")
+            raise ErrorApi(409, "La estación no tiene una clave vigente")
+        self._auditar_operacion(peticion, "OK", ws_id, "REVOCAR", f"/estaciones/{ws_id}/clave")
+        return self.estacion(peticion, ws_id)
 
     # --- Clima y alertas (WM_W, Issue #17) -----------------------------------
 

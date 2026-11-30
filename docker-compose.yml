@@ -7,7 +7,7 @@
 #   docker compose logs registry   ver qué pasa en un servicio
 #   docker compose down            parar (los datos siguen en wm-datos)
 #
-# Secretos (WM_W_TOKEN...) en el fichero .env, que no se sube a Git (.env.example).
+# Secretos (WM_W_TOKEN, WM_API_TOKEN...) en el fichero .env, que no se sube a Git (.env.example).
 #
 # Para que otros PCs del laboratorio se conecten, arrancar indicando la IP
 # de este equipo:  KAFKA_HOST=192.168.1.20 docker compose up -d kafka
@@ -38,6 +38,8 @@ services:
       WM_SIN_SEGURIDAD: ${WM_SIN_SEGURIDAD:-}
       # Token que debe presentar WM_W en API_Central (en el .env, nunca en Git).
       WM_W_TOKEN: ${WM_W_TOKEN:-}
+      # Token de las operaciones de control de API_Central (#16), también en el .env.
+      WM_API_TOKEN: ${WM_API_TOKEN:-}
       WM_API_CORS_ORIGIN: ${WM_API_CORS_ORIGIN:-}
     volumes:
       - wm-datos:/app/data

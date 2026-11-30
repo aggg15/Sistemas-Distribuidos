@@ -26,5 +26,9 @@ certs/
 # Dependencias de Node.js (WM_Registry, WM_Front): se instalan con npm ci.
 node_modules/
 
+# Material de la asignatura (enunciados, tutoriales y ejemplos de clase).
+*.pdf
+SocketsSegurosPython/
+
 # Metadatos del sistema.
 .DS_Store
