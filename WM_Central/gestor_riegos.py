@@ -10,12 +10,14 @@ Recorrido (docs/DISENO.md, apartado 4):
 """
 
 from dataclasses import dataclass
+import ipaddress
 import itertools
 import logging
 import sqlite3
 import threading
 import time
 
+from common.auditoria import Auditoria
 from common.topics import TOPIC_ESTADO_RED, TOPIC_NOTIFICACIONES, TOPIC_ORDENES
 
 LOG = logging.getLogger("WM_Central")
@@ -41,19 +43,63 @@ class RiegoEnCurso:
     caudal_lpm: float = 0.0
     volumen_l: float = 0.0
     segundos: int = 0
+    ip: object = None     # IP que declara el FO en su solicitud (auditoría, D9)
+
+
+def ip_declarada(valor):
+    """La IP que el FO pone en su SOLICITUD si es una IP válida; si no, None.
+    Es «declarada»: el FO habla por Kafka y CENTRAL no puede comprobarla."""
+    try:
+        return str(ipaddress.ip_address(valor)) if isinstance(valor, str) else None
+    except ValueError:
+        return None
 
 
 class GestorRiegos:
     """Las decisiones se toman de una en una (RLock): una solicitud, un evento
     del Engine o una avería nunca se procesan a la vez para la misma estación."""
 
-    def __init__(self, registro, bd, publicar, reloj=time.monotonic):
+    def __init__(self, registro, bd, publicar, reloj=time.monotonic, auditoria=None):
         self.registro = registro
         self.bd = bd
+        # Sin auditoría propia (pruebas), solo la tabla de la BD, sin JSONL.
+        self.auditoria = auditoria or Auditoria(bd)
         self.publicar = publicar
         self.reloj = reloj
         self._lock = threading.RLock()
         self._peticiones_central = itertools.count(1)
+
+    # --- Auditoría (Issue #18) ----------------------------------------------
+
+    @staticmethod
+    def _quien(datos):
+        """(origen_tipo, origen_id) de una solicitud: el operario, la WS o CENTRAL."""
+        if datos.get("origen") == "FO":
+            return "FO", datos.get("fo_id")
+        if datos.get("origen") == "WS":
+            return "WS", datos.get("ws_id")
+        return "CENTRAL", None
+
+    def _auditar_riego(self, accion, resultado, datos, **detalle):
+        origen_tipo, origen_id = self._quien(datos)
+        if datos.get("ip"):
+            detalle["ip_declarada"] = True
+        self.auditoria.registrar(accion, resultado, origen_tipo, origen_id, datos.get("ip"),
+                                 ws_id=datos.get("ws_id"), peticion_id=datos.get("peticion_id"),
+                                 **detalle)
+
+    def auditar_cambios_estado(self):
+        """WS_CAMBIO_ESTADO cada vez que una estación pasa de un estado a otro.
+        Se llama cada medio segundo (tareas_periodicas)."""
+        actuales = {ws_id: datos["estado"] for ws_id, datos in self.registro.estado().items()}
+        anteriores = getattr(self, "_estados", None)
+        self._estados = actuales
+        if anteriores is None:
+            return  # primera vuelta: estado de partida, no un cambio
+        for ws_id, estado in sorted(actuales.items()):
+            if anteriores.get(ws_id) not in (None, estado):
+                self.auditoria.registrar("WS_CAMBIO_ESTADO", "OK", "CENTRAL", ws_id,
+                                         de=anteriores[ws_id], a=estado)
 
     # --- Avisos -------------------------------------------------------------
 
@@ -62,7 +108,9 @@ class GestorRiegos:
         datos = riego_o_datos
         if isinstance(riego_o_datos, RiegoEnCurso):
             datos = {"fo_id": datos.fo_id, "peticion_id": datos.peticion_id,
-                     "ws_id": datos.ws_id, "origen": datos.origen}
+                     "ws_id": datos.ws_id, "origen": datos.origen, "ip": datos.ip}
+        if tipo == "DENEGADO":
+            self._auditar_riego("RIEGO_DENEGADO", "KO", datos, motivo=texto)
         nivel = logging.WARNING if tipo == "DENEGADO" else logging.INFO
         if tipo != "TELEMETRIA":
             LOG.log(nivel, "[%s] %s: %s", datos["ws_id"], tipo, texto,
@@ -90,8 +138,11 @@ class GestorRiegos:
             return None
         datos = {"fo_id": peticion.get("fo_id") if origen == "FO" else None,
                  "peticion_id": peticion.get("peticion_id"),
-                 "ws_id": peticion.get("ws_id"), "origen": origen}
+                 "ws_id": peticion.get("ws_id"), "origen": origen,
+                 "ip": ip_declarada(peticion.get("ip")) if origen == "FO" else None}
         self._avisar(datos, "PASO", f"Solicitud de riego recibida (origen {origen})")
+        self._auditar_riego("RIEGO_SOLICITADO", "OK", datos,
+                            duracion_s=peticion.get("duracion_s"))
 
         if antiguedad_s > CADUCIDAD_SOLICITUD_S:
             # Llegó mientras CENTRAL estaba caída: ya no tiene sentido regar.
@@ -108,13 +159,14 @@ class GestorRiegos:
             self._avisar(datos, "DENEGADO", "Duración no válida")
             return None
         return self.iniciar(datos["ws_id"], duracion_s, origen, datos["fo_id"],
-                            datos["peticion_id"])
+                            datos["peticion_id"], ip=datos["ip"])
 
-    def iniciar(self, ws_id, duracion_s, origen="CENTRAL", fo_id=None, peticion_id=None):
+    def iniciar(self, ws_id, duracion_s, origen="CENTRAL", fo_id=None, peticion_id=None,
+                ip=None):
         if peticion_id is None:
             peticion_id = f"CENTRAL-{next(self._peticiones_central)}"
         riego = RiegoEnCurso(ws_id, origen, fo_id, peticion_id, duracion_s,
-                             limite=self.reloj() + PLAZO_AUTORIZACION_S)
+                             limite=self.reloj() + PLAZO_AUTORIZACION_S, ip=ip)
         with self._lock:
             self._avisar(riego, "PASO", "Comprobando disponibilidad de la estación")
             motivo = self.registro.reservar(ws_id, riego)
@@ -123,8 +175,10 @@ class GestorRiegos:
                 return None
             try:
                 riego.riego_id = self.bd.crear_riego(ws_id, fo_id, origen)
-            except sqlite3.Error:
+            except sqlite3.Error as error:
                 LOG.exception("No se pudo guardar el riego")
+                self.auditoria.registrar("ERROR", "KO", "CENTRAL", ws_id, componente="BD",
+                                         operacion="crear_riego", error=str(error))
                 self.registro.liberar(ws_id, riego)
                 self._avisar(riego, "DENEGADO", "Error en la base de datos de CENTRAL")
                 return None
@@ -156,6 +210,9 @@ class GestorRiegos:
             if tipo == "RIEGO_INICIADO" and not riego.activo:
                 riego.activo = True
                 self.bd.iniciar_riego(riego.riego_id)
+                self.auditoria.registrar("RIEGO_INICIADO", "OK", "WS", ws_id,
+                                         riego_id=riego.riego_id, origen=riego.origen,
+                                         fo_id=riego.fo_id, duracion_s=riego.duracion_s)
                 self._avisar(riego, "AUTORIZADO",
                              f"Riego autorizado: electroválvula abierta durante "
                              f"{riego.duracion_s} s")
@@ -259,19 +316,31 @@ class GestorRiegos:
         duracion_s = riego.segundos if duracion_s is None else duracion_s
         try:
             self.bd.cerrar_riego(riego.riego_id, duracion_s, volumen_l, motivo)
-        except sqlite3.Error:
+        except sqlite3.Error as error:
             LOG.exception("No se pudo cerrar el riego %s en la BD", riego.riego_id)
+            self.auditoria.registrar("ERROR", "KO", "CENTRAL", riego.ws_id, componente="BD",
+                                     operacion="cerrar_riego", riego_id=riego.riego_id,
+                                     error=str(error))
+        self.auditoria.registrar("RIEGO_FINALIZADO", "OK", "CENTRAL", riego.ws_id,
+                                 riego_id=riego.riego_id, motivo=motivo,
+                                 volumen_l=volumen_l, duracion_s=duracion_s)
         self._avisar(riego, "RESUMEN",
                      f"Riego finalizado ({motivo}): {volumen_l:.2f} L en {duracion_s} s",
                      motivo=motivo, volumen_l=volumen_l, duracion_s=duracion_s)
+        if self.registro.motivo_fuera_servicio(riego.ws_id) == "CLIMA":
+            LOG.warning("[%s] Queda FUERA DE SERVICIO por la alerta climática", riego.ws_id,
+                        extra={"color": "rojo"})
 
     # --- Órdenes de CENTRAL (punto 11 del enunciado) -------------------------
 
     def ordenar(self, accion, ws_id=None, duracion_s=None):
-        """accion: INICIAR, BLOQUEAR o ACTIVAR, sobre una estación o todas (ws_id=None)."""
+        """accion: INICIAR, BLOQUEAR, ACTIVAR o REVOCAR, sobre una estación o todas
+        (ws_id=None; el panel no deja revocar todas a la vez)."""
         destinos = [ws_id] if ws_id is not None else self.registro.ids()
         for destino in destinos:
             if accion == "INICIAR":
+                self.auditoria.registrar("RIEGO_SOLICITADO", "OK", "CENTRAL", None,
+                                         ws_id=destino, duracion_s=duracion_s)
                 self.iniciar(destino, duracion_s, "CENTRAL")
             elif accion in ("BLOQUEAR", "ACTIVAR"):
                 bloquear = accion == "BLOQUEAR"
@@ -280,11 +349,66 @@ class GestorRiegos:
                     continue
                 LOG.info("[%s] %s por orden de CENTRAL", destino,
                          "FUERA DE SERVICIO" if bloquear else "ACTIVADA")
+                self.auditoria.registrar("WS_BLOQUEADA" if bloquear else "WS_ACTIVADA", "OK",
+                                         "CENTRAL", destino)
                 self.publicar(TOPIC_ORDENES, {"tipo": accion, "ws_id": destino}, destino)
                 if bloquear:
                     self.interrumpir(destino, "BLOQUEO")
+            elif accion == "REVOCAR":
+                self.revocar(destino)
             else:
                 raise ValueError(f"Acción desconocida: {accion}")
+
+    def revocar(self, ws_id):
+        """Restaurar (revocar) las claves de una WS ante una supuesta vulnerabilidad.
+
+        El riego en curso se corta antes (la orden PARAR aún va cifrada con la
+        clave vieja); después la WS queda fuera de servicio hasta que su Monitor
+        se autentique de nuevo desde el menú y reciba una clave nueva.
+        """
+        self.interrumpir(ws_id, "BLOQUEO")
+        if not self.registro.revocar(ws_id):
+            LOG.warning("[%s] No tiene clave que revocar", ws_id)
+            return False
+        LOG.warning("[%s] Claves revocadas: FUERA DE SERVICIO hasta una nueva autenticación",
+                    ws_id, extra={"color": "rojo"})
+        self.auditoria.registrar("CLAVE_REVOCADA", "OK", "CENTRAL", ws_id)
+        return True
+
+    def alerta_clima(self, ws_id, activa, detalle=None, origen="WM_W", ip=None):
+        """Alerta climática de WM_W (enunciado, p. 5, viñetas 3 y 4).
+
+        A diferencia de BLOQUEAR, no se llama a interrumpir: el riego en curso
+        termina con normalidad y la estación queda FUERA_SERVICIO después.
+        Al cancelarla vuelve a DISPONIBLE salvo que siga bloqueada o revocada.
+        Devuelve False si la estación no existe. ip: la de WM_W, para la auditoría.
+        """
+        with self._lock:
+            cambia = self.registro.alerta_clima(ws_id, activa, detalle)
+            if cambia is None:
+                LOG.warning("Alerta climática para una estación que no existe: %s", ws_id)
+                return False
+            if not cambia:
+                return True  # WM_W repite la alerta en cada lectura: no se avisa otra vez
+            if self.registro.estado().get(ws_id, {}).get("conectada"):
+                # Desconectada no hay Engine que avisar: CENTRAL ya deniega los riegos.
+                tipo = "PARADA_CLIMA" if activa else "REANUDAR_CLIMA"
+                self.publicar(TOPIC_ORDENES, {"tipo": tipo, "ws_id": ws_id,
+                                              "detalle": detalle if activa else None}, ws_id)
+            if activa:
+                continua = (" (el riego en curso termina con normalidad)"
+                            if self.registro.riego_de(ws_id) is not None else "")
+                LOG.warning("[%s] Alerta climática%s: FUERA DE SERVICIO%s", ws_id,
+                            f" ({detalle.get('motivo')})" if isinstance(detalle, dict) else "",
+                            continua, extra={"color": "rojo"})
+            else:
+                sigue = self.registro.motivo_fuera_servicio(ws_id)
+                LOG.info("[%s] Alerta climática cancelada%s", ws_id,
+                         f": sigue FUERA DE SERVICIO ({sigue})" if sigue else "",
+                         extra={"color": "verde"})
+            self.auditoria.registrar("ALERTA_CLIMA" if activa else "ALERTA_CANCELADA", "OK",
+                                     origen, ws_id, ip, **(detalle or {}))
+            return True
 
     def publicar_estado_red(self):
         """Los operarios ven todas las estaciones y en qué estado están."""

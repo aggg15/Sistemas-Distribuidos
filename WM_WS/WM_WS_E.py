@@ -32,12 +32,22 @@ from common.kafka_utils import (  # noqa: E402
     TOPIC_ESTADO_RED, TOPIC_EVENTOS_WS, TOPIC_ORDENES, TOPIC_PETICIONES,
     crear_consumidor, crear_productor, enviar, es_atrasado, fin_inicial)
 from common.latido import MENSAJE_CAIDA, LatidoCentral  # noqa: E402
+from common.seguridad import MensajeNoValido, cifrar, descifrar, generar_clave  # noqa: E402
 from common.protocolo import Canal, ConexionCerrada, ErrorProtocolo  # noqa: E402
 
 LOG = logging.getLogger("WM_WS_E")
 
 CAUDAL_MIN_LPM = 10.0
 CAUDAL_MAX_LPM = 20.0
+
+
+def clave_valida(clave):
+    """True si es una clave Fernet: se prueba a cifrar un mensaje vacío."""
+    try:
+        cifrar(clave, {})
+        return True
+    except MensajeNoValido:
+        return False
 
 
 @dataclass
@@ -70,7 +80,17 @@ class EstacionSimulada:
         self.latido = LatidoCentral()
         self.averia = False
         self.bloqueada = False
+        # Alerta climática (Issue #15): no admite riegos nuevos, pero el que
+        # está en curso termina con normalidad (a diferencia de BLOQUEAR).
+        self.suspendida_clima = False
         self.riego = None
+        # Clave simétrica que CENTRAL dio al Monitor (Release 2). Solo en memoria:
+        # nunca se escribe en disco ni en los mensajes de la consola.
+        self.clave = None
+        # Menú: simula que la clave está mal (cifra y descifra con otra al azar)
+        # para ver cómo reaccionan los dos extremos (guía de corrección).
+        self.clave_erronea = None
+        self.incomprensible = False  # último mensaje de CENTRAL no se pudo leer
         self._pendientes = []  # RIEGO_FINALIZADO que Kafka aún no ha confirmado
         self._ruta = None
         self._lock = threading.Lock()
@@ -94,6 +114,21 @@ class EstacionSimulada:
         if texto == "CHECK":
             self._monitor_presente()
             return "KO" if self.averia else "OK"
+        if campos[0] == "CLAVE" and len(campos) == 2 and campos[1]:
+            if not clave_valida(campos[1]):
+                LOG.warning("El Monitor ha enviado una clave de cifrado no válida")
+                return "KO#Clave no valida"
+            with self._lock:
+                self.clave = campos[1]
+                self.clave_erronea = None  # una clave nueva acaba con la simulación
+            LOG.info("Clave de cifrado recibida del Monitor", extra={"color": "verde"})
+            return "OK"
+        if texto == "REVOCADA":
+            with self._lock:
+                self.clave = None
+            LOG.warning("Clave de cifrado revocada: hace falta una nueva autenticación",
+                        extra={"color": "rojo"})
+            return "OK"
         return "KO#Operacion desconocida"
 
     def _monitor_presente(self):
@@ -111,6 +146,36 @@ class EstacionSimulada:
         if estaba:
             LOG.warning("AVERIADA: sin conexión con el Monitor. No se admiten riegos", extra={"color": "rojo"})
             self.finalizar("DESCONEXION")
+
+    # --- Cifrado con CENTRAL (Release 2) ------------------------------------
+
+    def clave_en_uso(self):
+        """Clave con la que se cifra y descifra ahora, o None si no hay."""
+        with self._lock:
+            if self.clave is None:
+                return None
+            return self.clave_erronea or self.clave
+
+    def simular_clave_erronea(self, activa):
+        with self._lock:
+            self.clave_erronea = generar_clave() if activa else None
+        if activa:
+            LOG.warning("Clave errónea simulada: CENTRAL no entenderá a esta estación",
+                        extra={"color": "rojo"})
+        else:
+            LOG.info("Clave correcta restaurada", extra={"color": "verde"})
+
+    def marcar_comprension(self, entendido):
+        """Avisa solo en el cambio: al empezar el problema y al resolverse."""
+        with self._lock:
+            cambia = self.incomprensible == entendido
+            self.incomprensible = not entendido
+        if not cambia:
+            return
+        if entendido:
+            LOG.info("Comunicación con WM_Central restablecida", extra={"color": "verde"})
+        else:
+            LOG.error("Mensajes con WM_Central no comprensibles", extra={"color": "rojo"})
 
     # --- Persistencia local --------------------------------------------------
 
@@ -192,6 +257,19 @@ class EstacionSimulada:
             with self._lock:
                 self.bloqueada = False
             LOG.info("Estación ACTIVADA por orden de CENTRAL", extra={"color": "verde"})
+        elif tipo == "PARADA_CLIMA":
+            with self._lock:
+                self.suspendida_clima = True
+                regando = self.riego is not None
+            detalle = orden.get("detalle") if isinstance(orden.get("detalle"), dict) else {}
+            LOG.warning("Alerta climática%s: FUERA DE SERVICIO%s",
+                        f" ({detalle['motivo']})" if detalle.get("motivo") else "",
+                        " al terminar el riego en curso" if regando else "",
+                        extra={"color": "rojo"})
+        elif tipo == "REANUDAR_CLIMA":
+            with self._lock:
+                self.suspendida_clima = False
+            LOG.info("Alerta climática cancelada", extra={"color": "verde"})
         elif tipo == "DENEGADO":
             LOG.warning("CENTRAL deniega el riego solicitado: %s", orden.get("texto"))
         else:
@@ -213,6 +291,8 @@ class EstacionSimulada:
                 motivo = "FUGA"
             elif self.bloqueada:
                 motivo = "BLOQUEADA"
+            elif self.suspendida_clima:
+                motivo = "CLIMA"
             elif self.riego is not None:
                 motivo = "OCUPADA"
             else:
@@ -308,6 +388,8 @@ class EstacionSimulada:
             raise ValueError("Estación AVERIADA: sin conexión con el Monitor")
         if not self.latido.disponible:
             raise ValueError(MENSAJE_CAIDA)
+        if self.suspendida_clima:
+            raise ValueError("Alerta climática: la estación está fuera de servicio")
         peticion = {
             "tipo": "SOLICITUD", "peticion_id": f"{self.ws_id}-{next(self._peticiones)}",
             "origen": "WS", "ws_id": self.ws_id, "duracion_s": duracion_s,
@@ -330,9 +412,21 @@ class EstacionSimulada:
                 r = self.riego
                 estado = (f"REGANDO riego {r.riego_id}: {r.caudal_lpm:.2f} L/min, "
                           f"{r.volumen_l:.2f} L, {r.segundos}/{r.duracion_s} s")
+                if self.suspendida_clima:
+                    estado += " (alerta climática: último riego)"
+            elif self.suspendida_clima:
+                estado = "FUERA DE SERVICIO (alerta climática)"
             else:
                 estado = "EN REPOSO"
-            return f"{self.ws_id}: {estado}"
+            if self.clave is None:
+                cifrado = "sin clave de cifrado"
+            elif self.clave_erronea:
+                cifrado = "CLAVE ERRÓNEA (simulada)"
+            else:
+                cifrado = "con clave de cifrado"
+            if self.incomprensible:
+                cifrado += " · mensajes de CENTRAL no comprensibles"
+            return f"{self.ws_id}: {estado} · {cifrado}"
 
 
 class Engine:
@@ -350,12 +444,20 @@ class Engine:
         self.estacion = EstacionSimulada(self.publicar, carpeta_datos=carpeta_datos)
 
     def publicar(self, topic, mensaje):
-        """Devuelve True solo si Kafka confirma la entrega."""
+        """Devuelve True solo si Kafka confirma la entrega.
+
+        Con clave, el mensaje viaja dentro del sobre {"ws_id", "cifrado"}
+        (ARCHITECTURE.md §3.4). ws_id va fuera para que CENTRAL sepa qué clave usar.
+        """
         if self.productor is None:
             LOG.warning("Kafka no disponible: no se ha enviado %s", mensaje.get("tipo"))
             return False
+        clave = self.estacion.clave_en_uso()
+        valor = mensaje
+        if clave is not None:
+            valor = {"ws_id": self.estacion.ws_id, "cifrado": cifrar(clave, mensaje)}
         try:
-            enviar(self.productor, topic, mensaje, clave=self.estacion.ws_id)
+            enviar(self.productor, topic, valor, clave=self.estacion.ws_id)
             return True
         except (KafkaError, OSError) as error:
             LOG.warning("No se pudo enviar %s a Kafka: %s", mensaje.get("tipo"), error)
@@ -437,6 +539,9 @@ class Engine:
             if not atrasado and self.estacion.latido.recibido():
                 LOG.info("WM_Central disponible de nuevo", extra={"color": "verde"})
             return
+        mensaje = self.abrir_sobre(mensaje)
+        if mensaje is None:
+            return
         if (isinstance(mensaje, dict) and mensaje.get("tipo") == "INICIAR_RIEGO"
                 and atrasado):
             # Se envió con el Engine caído: CENTRAL ya la canceló al no recibir
@@ -444,6 +549,34 @@ class Engine:
             LOG.warning("Orden de riego %s caducada: se ignora", mensaje.get("riego_id"))
             return
         self.estacion.procesar_orden(mensaje)
+
+    def abrir_sobre(self, valor):
+        """Orden en claro de esta estación, o None si no es suya o no se entiende.
+
+        Misma regla que CENTRAL: con clave, solo se aceptan órdenes cifradas con ella.
+        """
+        estacion = self.estacion
+        if not isinstance(valor, dict) or valor.get("ws_id") != estacion.ws_id:
+            return None  # todas las estaciones leen el topic: cada una, lo suyo
+        clave = estacion.clave_en_uso()
+        if "cifrado" not in valor:
+            if clave is not None:
+                estacion.marcar_comprension(False)  # orden en claro con clave: no se acepta
+                return None
+            return valor  # sin clave (modo Release 1 o --sin-seguridad)
+        if clave is None:
+            estacion.marcar_comprension(False)
+            return None
+        try:
+            mensaje = descifrar(clave, valor["cifrado"])
+        except MensajeNoValido:
+            estacion.marcar_comprension(False)
+            return None
+        if not isinstance(mensaje, dict) or mensaje.get("ws_id") != estacion.ws_id:
+            estacion.marcar_comprension(False)
+            return None
+        estacion.marcar_comprension(True)
+        return mensaje
 
     def simular_riego(self):
         while not self.parada.wait(1.0):
@@ -473,6 +606,8 @@ MENU = """1. Solicitar riego manual
 3. Simular avería (KO)
 4. Resolver avería (OK)
 5. Ver estado
+6. Simular clave de cifrado errónea
+7. Restaurar la clave correcta
 0. Salir"""
 
 
@@ -500,6 +635,13 @@ def menu(estacion):
             estacion.simular_averia(False)
         elif opcion == "5":
             pass  # el estado se muestra en la cabecera del menú
+        elif opcion == "6":
+            if estacion.clave is None:
+                consola.escribir("La estación aún no tiene clave de cifrado", "amarillo")
+            else:
+                estacion.simular_clave_erronea(True)
+        elif opcion == "7":
+            estacion.simular_clave_erronea(False)
         elif opcion == "0":
             return
         elif opcion:

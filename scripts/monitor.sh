@@ -32,5 +32,7 @@ UBICACION=$3
 PUERTO_ENGINE=${4:-9100}
 
 . scripts/lanzar.sh
-lanzar "wm-monitor-$WS_ID" "" \
+# El volumen guarda la credencial de WM_Registry (data/ws_<ID>.cred): así no
+# hay que darse de alta otra vez cada vez que se relanza el contenedor.
+lanzar "wm-monitor-$WS_ID" "-v wm-monitor:/app/data" \
     WM_WS/WM_WS_M.py "$IP" 9999 "$WS_ID" "$UBICACION" --puerto-engine "$PUERTO_ENGINE" $SIN_TLS

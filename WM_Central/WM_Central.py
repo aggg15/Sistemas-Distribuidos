@@ -1,7 +1,9 @@
 """WM_Central: sesiones TCP de monitores, SQLite y ciclo de riego por Kafka."""
 
 import argparse
+from datetime import datetime, timezone
 from dataclasses import dataclass
+import json
 import logging
 import os
 from pathlib import Path
@@ -17,11 +19,14 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from common import consola  # noqa: E402
+from common.auditoria import Auditoria  # noqa: E402
 from common.base_datos import BaseDatos, RUTA_BD  # noqa: E402
 from common.configuracion import campo_valido, entero_positivo, positivo, puerto  # noqa: E402
 from common.protocolo import Canal, ConexionCerrada, ErrorProtocolo, NACK  # noqa: E402
-from common.seguridad import contexto_tls_servidor  # noqa: E402
-from common.topics import TOPIC_EVENTOS_WS, TOPIC_PETICIONES  # noqa: E402
+from common.seguridad import (  # noqa: E402
+    MensajeNoValido, cifrar, contexto_tls_servidor, descifrar, generar_clave,
+    verificar_credencial)
+from common.topics import TOPIC_EVENTOS_WS, TOPIC_ORDENES, TOPIC_PETICIONES  # noqa: E402
 from gestor_riegos import GestorRiegos  # noqa: E402
 from panel_remoto import crear_panel_remoto  # noqa: E402
 from panel_web import RegistroEventos, crear_panel  # noqa: E402
@@ -43,18 +48,48 @@ class Estacion:
     bloqueada: bool = False
     ultima_conexion: str = ""
     riego: object = None  # RiegoEnCurso mientras está reservada o regando
+    # Release 2: clave revocada desde CENTRAL (fuera de servicio hasta que el
+    # Monitor se autentique de nuevo) y último problema de cifrado con la WS.
+    revocada: bool = False
+    incidencia: str = ""
+    # Alerta de WM_W (Issue #15): persistente en la BD, como el bloqueo.
+    alerta_clima: bool = False
+    alerta_detalle: object = None
 
     def estado(self):
-        # Prioridad fija del diseño (docs/DISENO.md, apartado 2).
+        # Prioridad fija del diseño (docs/DISENO.md, apartado 2). El clima va
+        # detrás de REGANDO: el riego en curso termina con normalidad (p. 5).
         if self.sesion is None:
             return "DESCONECTADA"
         if self.averia:
             return "FUGA"
-        if self.bloqueada:
+        if self.bloqueada or self.revocada:
             return "FUERA_SERVICIO"
         if self.riego is not None and self.riego.activo:
             return "REGANDO"
+        if self.alerta_clima:
+            return "FUERA_SERVICIO"
         return "DISPONIBLE"
+
+    def motivo_fuera_servicio(self):
+        """BLOQUEO, CLAVE_REVOCADA o CLIMA (puede haber varios: se da el primero)."""
+        if self.bloqueada:
+            return "BLOQUEO"
+        if self.revocada:
+            return "CLAVE_REVOCADA"
+        if self.alerta_clima:
+            return "CLIMA"
+        return None
+
+
+def _alerta_de(fila):
+    """(activa, detalle) a partir de una fila de la BD."""
+    if not fila.get("alerta_clima"):
+        return False, None
+    try:
+        return True, json.loads(fila["alerta_detalle"]) if fila.get("alerta_detalle") else None
+    except ValueError:
+        return True, None
 
 
 class RegistroConexiones:
@@ -65,7 +100,8 @@ class RegistroConexiones:
         self._estaciones = {
             fila["id"]: Estacion(fila["ubicacion"], None,
                                   bloqueada=bool(fila["bloqueada"]),
-                                  ultima_conexion=fila["ultima_conexion"])
+                                  ultima_conexion=fila["ultima_conexion"],
+                                  **self._alerta(fila))
             for fila in bd.listar_estaciones()
         }
         self._lock = threading.Lock()
@@ -87,8 +123,56 @@ class RegistroConexiones:
                 # Si la desconexión anterior aún no ha cerrado su riego, se conserva
                 # para que el hilo que lo está cerrando lo encuentre.
                 riego=anterior.riego if anterior is not None else None,
+                **self._alerta(fila),
             )
             return None
+
+    def autenticar(self, ws_id, credencial, sesion, caducidad_s=None):
+        """Autentica una estación con la credencial que le dio WM_Registry.
+
+        Devuelve (motivo, clave, nueva): motivo es None si se acepta, y clave la
+        clave simétrica de la estación. Es única por estación: se reutiliza la
+        vigente (un Monitor que se reconecta sigue cifrando con la misma) y solo
+        se crea una nueva si no hay (primera vez o tras revocarla).
+        """
+        fila = self.bd.obtener_estacion(ws_id, secretos=True)
+        if fila is None:
+            return "WS_NO_REGISTRADA", None, False
+        if fila["estado_registro"] != "ALTA":
+            return "WS_DADA_DE_BAJA", None, False
+        # PBKDF2 es lento a propósito (~0,2 s): se comprueba fuera del lock para
+        # no frenar al resto de estaciones.
+        if not verificar_credencial(credencial, fila["credencial_hash"]):
+            return "CREDENCIAL_INVALIDA", None, False
+        if caducidad_s is not None and credencial_caducada(fila["fecha_alta"], caducidad_s):
+            return "CREDENCIAL_CADUCADA", None, False
+        with self._lock:
+            anterior = self._estaciones.get(ws_id)
+            if anterior is not None and anterior.sesion is not None:
+                return "ID_EN_USO", None, False
+            # Se vuelve a leer: la clave pudo revocarse mientras se verificaba.
+            actual = self.bd.obtener_estacion(ws_id, secretos=True)
+            clave = actual["clave_cifrado"] if actual is not None else None
+            nueva = clave is None
+            if nueva:
+                clave = generar_clave()
+                if not self.bd.guardar_clave(ws_id, clave):
+                    return "WS_DADA_DE_BAJA", None, False
+            fila = self.bd.conectar_estacion(ws_id, actual["ubicacion"])
+            if fila is None:
+                return "WS_DADA_DE_BAJA", None, False
+            self._estaciones[ws_id] = Estacion(
+                fila["ubicacion"], sesion, bloqueada=bool(fila["bloqueada"]),
+                ultima_conexion=fila["ultima_conexion"],
+                riego=anterior.riego if anterior is not None else None,
+                **self._alerta(fila),
+            )
+            return None, clave, nueva
+
+    @staticmethod
+    def _alerta(fila):
+        activa, detalle = _alerta_de(fila)
+        return {"alerta_clima": activa, "alerta_detalle": detalle}
 
     def desconectar(self, ws_id, sesion):
         with self._lock:
@@ -109,7 +193,11 @@ class RegistroConexiones:
             for ws_id, e in self._estaciones.items():
                 datos = {"ubicacion": e.ubicacion, "conectada": e.sesion is not None,
                          "averia": e.averia, "bloqueada": e.bloqueada,
-                         "ultima_conexion": e.ultima_conexion, "estado": e.estado()}
+                         "ultima_conexion": e.ultima_conexion, "estado": e.estado(),
+                         "clave_revocada": e.revocada, "incidencia": e.incidencia,
+                         "alerta_clima": e.alerta_clima, "alerta_detalle": e.alerta_detalle,
+                         "motivo_fuera_servicio": (e.motivo_fuera_servicio()
+                                                   if e.estado() == "FUERA_SERVICIO" else None)}
                 if datos["estado"] == "REGANDO":
                     datos["riego"] = {"riego_id": e.riego.riego_id, "fo_id": e.riego.fo_id,
                                       "origen": e.riego.origen,
@@ -135,6 +223,8 @@ class RegistroConexiones:
                 return "La estación ya tiene un riego en curso"
             estado = estacion.estado()
             if estado != "DISPONIBLE":
+                if estado == "FUERA_SERVICIO" and estacion.motivo_fuera_servicio() == "CLIMA":
+                    return "Alerta climática: la estación no admite riegos"
                 return f"La estación no está disponible ({estado})"
             estacion.riego = riego
             return None
@@ -162,12 +252,128 @@ class RegistroConexiones:
             estacion.bloqueada = bloqueada
             return True
 
+    # --- Release 2: clave simétrica de cada estación -------------------------
+
+    def clave_de(self, ws_id):
+        """Clave vigente de la estación o None (sin autenticar, revocada o de baja).
+        Se lee de la BD en cada mensaje: una revocación tiene efecto inmediato."""
+        fila = self.bd.obtener_estacion(ws_id, secretos=True) if ws_id else None
+        return fila["clave_cifrado"] if fila is not None else None
+
+    def revocar(self, ws_id):
+        """Borra la clave de la estación, que queda fuera de servicio hasta que su
+        Monitor se autentique de nuevo desde el menú. False si no tenía clave."""
+        with self._lock:
+            estacion = self._estaciones.get(ws_id)
+            if estacion is None or not self.bd.borrar_clave(ws_id):
+                return False
+            estacion.revocada = True
+            return True
+
+    def revocada(self, ws_id):
+        with self._lock:
+            estacion = self._estaciones.get(ws_id)
+            return estacion is not None and estacion.revocada
+
+    def marcar_incidencia(self, ws_id, texto):
+        """Guarda (o borra, con texto vacío) el problema de cifrado de una WS.
+        Devuelve True si ha cambiado: así se avisa una vez, no en cada mensaje."""
+        with self._lock:
+            estacion = self._estaciones.get(ws_id)
+            if estacion is None or estacion.incidencia == texto:
+                return False
+            estacion.incidencia = texto
+            return True
+
+    # --- Release 2: alerta climática (Issue #15) -----------------------------
+
+    def alerta_clima(self, ws_id, activa, detalle=None):
+        """Activa o cancela la alerta y la guarda en la BD (sobrevive a un
+        reinicio). Devuelve None si la estación no existe, o si la alerta se ha
+        activado o cancelado ahora (True) o ya estaba así (False; WM_W la repite
+        en cada lectura y solo se actualiza el detalle)."""
+        with self._lock:
+            estacion = self._estaciones.get(ws_id)
+            detalle = detalle if activa else None
+            if estacion is None:
+                # Dada de alta en el Registry pero aún no conectada desde que
+                # arrancó CENTRAL: se guarda en la BD y se cargará al conectar.
+                fila = self.bd.obtener_estacion(ws_id)
+                if fila is None:
+                    return None
+                anterior, detalle_anterior = _alerta_de(fila)
+                if (anterior, detalle_anterior) != (activa, detalle):
+                    self.bd.guardar_alerta_clima(ws_id, activa, detalle)
+                return anterior != activa
+            cambia = estacion.alerta_clima != activa
+            if cambia or estacion.alerta_detalle != detalle:
+                self.bd.guardar_alerta_clima(ws_id, activa, detalle)
+                estacion.alerta_clima = activa
+                estacion.alerta_detalle = detalle
+            return cambia
+
+    def motivo_fuera_servicio(self, ws_id):
+        with self._lock:
+            estacion = self._estaciones.get(ws_id)
+            return estacion.motivo_fuera_servicio() if estacion is not None else None
+
+
+def credencial_caducada(fecha_alta, caducidad_s, ahora=None):
+    """True si la credencial se emitió hace más de caducidad_s segundos.
+
+    La guía de corrección pide credenciales «caducables»: al caducar, el Monitor
+    debe darse de baja y de alta de nuevo en WM_Registry para obtener otra.
+    """
+    if not fecha_alta:
+        return False
+    try:
+        emitida = datetime.fromisoformat(fecha_alta)
+    except ValueError:
+        return True  # fecha ilegible: no se puede comprobar, se trata como caducada
+    if emitida.tzinfo is None:
+        emitida = emitida.replace(tzinfo=timezone.utc)
+    ahora = ahora or datetime.now(timezone.utc)
+    return (ahora - emitida).total_seconds() > caducidad_s
+
 
 class SesionMonitor:
-    def __init__(self, registro, gestor=None):
+    def __init__(self, registro, gestor=None, ip=None, exigir_autenticacion=False,
+                 caducidad_s=None, auditoria=None):
         self.registro = registro
         self.gestor = gestor
+        self.ip = ip
+        # Release 2: solo AUTENTICAR con la credencial del Registry. Sin ello
+        # (pruebas y --sin-seguridad) se admite también el REGISTRO de Release 1.
+        self.exigir_autenticacion = exigir_autenticacion
+        self.caducidad_s = caducidad_s
+        self.auditoria = auditoria or Auditoria(registro.bd)
         self.ws_id = None
+
+    def _auditar(self, accion, resultado, ws_id, detalle=None):
+        # La IP es la del socket del Monitor (getpeername, decisión D9).
+        self.auditoria.registrar(accion, resultado, "WS", ws_id, self.ip, **(detalle or {}))
+
+    def _autenticar(self, ws_id, credencial):
+        if not campo_valido(ws_id) or not credencial:
+            return "KO#ID o credencial no validos"
+        try:
+            motivo, clave, nueva = self.registro.autenticar(ws_id, credencial, self,
+                                                            self.caducidad_s)
+        except sqlite3.Error:
+            LOG.exception("No se pudo autenticar a %s", ws_id)
+            return "KO#ERROR_BD"
+        if motivo is not None:
+            LOG.warning("Autenticación denegada: %s desde %s (%s)", ws_id, self.ip, motivo)
+            self._auditar("AUTH_KO", "KO", ws_id, {"motivo": motivo})
+            return f"KO#{motivo}"
+        self.ws_id = ws_id
+        LOG.info("Monitor autenticado: %s desde %s", ws_id, self.ip, extra={"color": "verde"})
+        self._auditar("AUTH_OK", "OK", ws_id)
+        if nueva:
+            # La clave nunca se registra: solo que se ha emitido.
+            self._auditar("CLAVE_EMITIDA", "OK", ws_id)
+        self._auditar("WS_CONECTADA", "OK", ws_id)
+        return f"OK#{ws_id}#{clave}"
 
     def _interrumpir_riego(self, motivo):
         # En otro hilo: publicar en Kafka puede tardar y este hilo debe
@@ -180,6 +386,15 @@ class SesionMonitor:
         campos = mensaje.split("#")
         operacion = campos[0]
         if self.ws_id is None:
+            if operacion == "AUTENTICAR" and len(campos) == 3:
+                return self._autenticar(*campos[1:])
+            if self.exigir_autenticacion:
+                if operacion == "REGISTRO":
+                    LOG.warning("Registro sin credencial rechazado desde %s", self.ip)
+                    self._auditar("AUTH_KO", "KO", campos[1] if len(campos) > 1 else None,
+                                  {"motivo": "AUTENTICACION_REQUERIDA"})
+                    return "KO#AUTENTICACION_REQUERIDA"
+                return "KO#Primero debe enviar AUTENTICAR con ID y credencial"
             if operacion != "REGISTRO" or len(campos) != 3:
                 return "KO#Primero debe enviar REGISTRO con ID y ubicacion"
             ws_id, ubicacion = campos[1:]
@@ -195,10 +410,15 @@ class SesionMonitor:
                 return f"KO#{rechazo}"
             self.ws_id = ws_id
             LOG.info("Monitor conectado: %s | %s", ws_id, ubicacion, extra={"color": "verde"})
+            self._auditar("WS_CONECTADA", "OK", ws_id, {"modo": "REGISTRO_R1"})
             return f"OK#{ws_id}"
 
         if len(campos) != 2 or campos[1] != self.ws_id:
             return "KO#La peticion debe contener el ID de esta sesion"
+        if operacion == "PING" and self.registro.revocada(self.ws_id):
+            # La sesión sigue abierta (la WS se ve FUERA DE SERVICIO), pero el
+            # Monitor debe volver a autenticarse desde su menú para tener clave.
+            return "KO#CLAVE_REVOCADA"
         if operacion == "PING":
             LOG.debug("PING de %s", self.ws_id)
             return "OK"
@@ -206,6 +426,7 @@ class SesionMonitor:
             self.registro.avisar_averia(self.ws_id, self, operacion == "AVERIA")
             LOG.info("%s: %s", self.ws_id, operacion,
                      extra={"color": "rojo" if operacion == "AVERIA" else "verde"})
+            self._auditar("FUGA" if operacion == "AVERIA" else "FUGA_RESUELTA", "OK", self.ws_id)
             if operacion == "AVERIA":
                 self._interrumpir_riego("FUGA")
             return "OK"
@@ -215,17 +436,23 @@ class SesionMonitor:
         if self.ws_id is not None:
             self.registro.desconectar(self.ws_id, self)
             LOG.info("Monitor desconectado: %s", self.ws_id, extra={"color": "amarillo"})
+            self._auditar("WS_DESCONECTADA", "OK", self.ws_id)
             self._interrumpir_riego("DESCONEXION")
 
 
 class CentralTCP:
     def __init__(self, host="0.0.0.0", puerto_escucha=9999, timeout=6.0,
                  max_conexiones=64, ruta_bd=RUTA_BD, servidor_kafka=None,
-                 puerto_http=None, contexto_tls=None):
+                 puerto_http=None, contexto_tls=None, exigir_autenticacion=False,
+                 caducidad_credencial_s=None):
         self.host = host
         # Con contexto TLS, todo el protocolo con los Monitores viaja cifrado
         # (ARCHITECTURE.md D2). Sin él, sockets en claro como en Release 1.
         self.contexto_tls = contexto_tls
+        # Release 2: los Monitores se autentican con la credencial del Registry.
+        # False solo en pruebas y con --sin-seguridad (REGISTRO de Release 1).
+        self.exigir_autenticacion = exigir_autenticacion
+        self.caducidad_credencial_s = caducidad_credencial_s
         self.puerto = puerto_escucha
         self.puerto_http = puerto_http
         self.timeout = timeout
@@ -233,8 +460,11 @@ class CentralTCP:
         self.servidor_kafka = servidor_kafka
         self.productor = None
         self.bd = BaseDatos(ruta_bd)
+        # data/auditoria.jsonl junto a la BD: una línea JSON por evento (#14).
+        self.auditoria = Auditoria(self.bd, Path(ruta_bd).parent / "auditoria.jsonl")
         self.registro = RegistroConexiones(self.bd)
-        self.gestor = GestorRiegos(self.registro, self.bd, self.publicar)
+        self.gestor = GestorRiegos(self.registro, self.bd, self.publicar,
+                                   auditoria=self.auditoria)
         LOG.info("SQLite: %s | %s operarios", self.bd.ruta, len(self.bd.listar_operarios()))
         for ws_id, estado in self.registro.estado().items():
             LOG.info("Estación recuperada: %s | %s | DESCONECTADA", ws_id, estado["ubicacion"])
@@ -246,10 +476,23 @@ class CentralTCP:
     # --- Kafka --------------------------------------------------------------
 
     def publicar(self, topic, mensaje, clave):
-        """Devuelve True solo si Kafka confirma la entrega."""
+        """Devuelve True solo si Kafka confirma la entrega.
+
+        Las órdenes para una estación con clave viajan cifradas (ARCHITECTURE.md
+        §3.4): {"ws_id", "cifrado": token Fernet con el mensaje de Release 1}.
+        """
         if self.productor is None:
             LOG.warning("Kafka no disponible: no se ha enviado %s", mensaje.get("tipo"))
             return False
+        if topic == TOPIC_ORDENES:
+            ws_id = mensaje.get("ws_id")
+            clave_ws = self.registro.clave_de(ws_id)
+            if clave_ws is not None:
+                mensaje = {"ws_id": ws_id, "cifrado": cifrar(clave_ws, mensaje)}
+            elif self.exigir_autenticacion:
+                LOG.warning("WS %s no disponible: sin clave de cifrado, no se envía %s",
+                            ws_id, mensaje.get("tipo"))
+                return False
         from kafka.errors import KafkaError
         from common.kafka_utils import enviar
         try:
@@ -263,6 +506,7 @@ class CentralTCP:
         # Importación aquí: sin --kafka, CENTRAL funciona sin tener kafka-python.
         from kafka.errors import KafkaError
         from common.kafka_utils import crear_consumidor, crear_productor
+        auditado = False  # el error de Kafka se audita al empezar, no en cada reintento
         while not self.parada.is_set():
             try:
                 if self.productor is None:
@@ -272,8 +516,13 @@ class CentralTCP:
                                               confirmacion_manual=True)
             except (KafkaError, OSError) as error:
                 LOG.warning("Kafka no disponible (%s). Reintento en 2 s", error)
+                if not auditado:
+                    self.auditoria.registrar("ERROR", "KO", "CENTRAL", componente="KAFKA",
+                                             broker=self.servidor_kafka, error=str(error))
+                    auditado = True
                 self.parada.wait(2)
                 continue
+            auditado = False
             LOG.info("Conectado a Kafka en %s", self.servidor_kafka, extra={"color": "verde"})
             try:
                 while not self.parada.is_set():
@@ -287,26 +536,78 @@ class CentralTCP:
                         consumidor.commit()
             except (KafkaError, OSError, ValueError) as error:
                 LOG.warning("Error leyendo de Kafka: %s", error)
+                self.auditoria.registrar("ERROR", "KO", "CENTRAL", componente="KAFKA",
+                                         broker=self.servidor_kafka, error=str(error))
+                auditado = True
             finally:
                 consumidor.close()
 
+    def _rechazar_mensaje(self, ws_id, motivo):
+        if self.registro.marcar_incidencia(ws_id, "Mensajes no comprensibles"):
+            # Se avisa y se audita al empezar el problema, no en cada mensaje.
+            LOG.error("Imposible conectar con WS %s. Mensajes no comprensibles (%s)",
+                      ws_id, motivo, extra={"color": "rojo"})
+            self.auditoria.registrar("MENSAJE_RECHAZADO", "KO", "WS", ws_id, motivo=motivo)
+
+    def abrir_sobre(self, valor, topic):
+        """Mensaje en claro listo para el gestor, o None si se rechaza.
+
+        Regla: si la estación tiene clave, todo lo que envía debe ir cifrado con
+        ella. Las solicitudes del FO van en claro (enunciado, p. 5).
+        """
+        if not isinstance(valor, dict):
+            return valor
+        ws_id = valor.get("ws_id")
+        clave_ws = self.registro.clave_de(ws_id) if isinstance(ws_id, str) else None
+        if "cifrado" in valor:
+            if clave_ws is None:
+                if self.registro.revocada(ws_id):
+                    # Esperado: el Engine aún cifra con la clave vieja hasta que su
+                    # Monitor le avisa (siguiente PING). No es una incidencia.
+                    LOG.debug("Mensaje de %s con una clave ya revocada: se descarta", ws_id)
+                else:
+                    self._rechazar_mensaje(ws_id, "SIN_CLAVE")
+                return None
+            try:
+                mensaje = descifrar(clave_ws, valor["cifrado"])
+            except MensajeNoValido:
+                self._rechazar_mensaje(ws_id, "NO_DESCIFRA")
+                return None
+            if mensaje.get("ws_id") != ws_id:
+                self._rechazar_mensaje(ws_id, "WS_NO_COINCIDE")
+                return None
+            if self.registro.marcar_incidencia(ws_id, ""):
+                LOG.info("Comunicación con WS %s restablecida", ws_id, extra={"color": "verde"})
+            return mensaje
+        de_la_ws = topic == TOPIC_EVENTOS_WS or valor.get("origen") == "WS"
+        if de_la_ws and clave_ws is not None:
+            self._rechazar_mensaje(ws_id, "EN_CLARO")
+            return None
+        return valor
+
     def _procesar_registro_kafka(self, registro):
         try:
+            valor = self.abrir_sobre(registro.value, registro.topic)
+            if valor is None:
+                return
             if registro.topic == TOPIC_PETICIONES:
                 # registro.timestamp: milisegundos desde 1970 en que Kafka lo
                 # guardó (hora del broker, ver CONFIG_TOPICS en kafka_utils).
                 antiguedad_s = time.time() - registro.timestamp / 1000
-                self.gestor.procesar_peticion(registro.value, antiguedad_s)
+                self.gestor.procesar_peticion(valor, antiguedad_s)
             else:
-                self.gestor.procesar_evento(registro.value)
-        except (sqlite3.Error, ValueError, TypeError, AttributeError):
+                self.gestor.procesar_evento(valor)
+        except (sqlite3.Error, ValueError, TypeError, AttributeError) as error:
             # Un mensaje mal formado no debe parar la lectura de los demás.
             LOG.exception("Error procesando un mensaje de %s", registro.topic)
+            self.auditoria.registrar("ERROR", "KO", "CENTRAL", componente="KAFKA_MENSAJE",
+                                     topic=registro.topic, error=f"{type(error).__name__}: {error}")
 
     def tareas_periodicas(self):
         siguiente_estado = 0.0
         while not self.parada.wait(0.5):
             self.gestor.revisar_plazos()
+            self.gestor.auditar_cambios_estado()
             # Sin productor no hay a dónde enviarlo: se evita un aviso cada 2 s.
             if self.productor is not None and time.monotonic() >= siguiente_estado:
                 self.gestor.publicar_estado_red()
@@ -338,19 +639,19 @@ class CentralTCP:
         return segura
 
     def _auditar_tls_fallido(self, direccion, error):
-        try:
-            self.bd.insertar_auditoria("WS", "AUTH_KO", "KO", ip=str(direccion[0]),
-                                       detalle={"motivo": "HANDSHAKE_TLS",
-                                                "error": str(error)[:200]})
-        except sqlite3.Error as fallo:
-            LOG.warning("No se pudo auditar el fallo TLS: %s", fallo)
+        self.auditoria.registrar("AUTH_KO", "KO", "WS", ip=str(direccion[0]),
+                                 motivo="HANDSHAKE_TLS", error=str(error)[:200])
 
     def atender(self, conexion, direccion):
         if self.contexto_tls is not None:
             conexion = self._cifrar(conexion, direccion)
             if conexion is None:
                 return
-        sesion = SesionMonitor(self.registro, self.gestor)
+        # La IP de la WS sale del socket (getpeername) y va a la auditoría (D9).
+        sesion = SesionMonitor(self.registro, self.gestor, ip=str(direccion[0]),
+                               exigir_autenticacion=self.exigir_autenticacion,
+                               caducidad_s=self.caducidad_credencial_s,
+                               auditoria=self.auditoria)
         canal = Canal(conexion, timeout=self.timeout)
         with conexion:
             try:
@@ -383,6 +684,8 @@ class CentralTCP:
         panel = crear_panel(self, eventos, puerto=self.puerto_http)
         threading.Thread(target=panel.serve_forever, daemon=True).start()
         LOG.info("Panel web en http://localhost:%s", panel.server_address[1])
+        if not os.getenv("WM_W_TOKEN"):
+            LOG.warning("Sin WM_W_TOKEN: las rutas de WM_W de API_Central responderán 503")
         return panel, eventos
 
     def servir(self):
@@ -519,6 +822,12 @@ def main(argv=None):
     parser.add_argument("--sin-tls", action="store_true",
                         default=os.getenv("WM_SIN_TLS", "") == "1",
                         help="Sockets en claro, como en Release 1 (solo pruebas)")
+    parser.add_argument("--sin-seguridad", action="store_true",
+                        default=os.getenv("WM_SIN_SEGURIDAD", "") == "1",
+                        help="Admitir el REGISTRO sin credencial de Release 1 (solo pruebas)")
+    parser.add_argument("--caducidad-credencial", type=positivo,
+                        default=os.getenv("WM_CADUCIDAD_CREDENCIAL_H", "24"),
+                        help="Horas de validez de la credencial del Registry (por defecto 24)")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
     consola.configurar(logging.DEBUG if args.verbose else logging.INFO)
@@ -530,7 +839,12 @@ def main(argv=None):
                      f"Kafka en {args.kafka or '(sin Kafka)'}", "negrita")
     try:
         central = CentralTCP(args.host, args.puerto, args.timeout, args.max_conexiones,
-                             args.db, args.kafka, args.http, contexto_tls)
+                             args.db, args.kafka, args.http, contexto_tls,
+                             exigir_autenticacion=not args.sin_seguridad,
+                             caducidad_credencial_s=args.caducidad_credencial * 3600)
+        if args.sin_seguridad:
+            LOG.warning("Seguridad desactivada (--sin-seguridad): se admite el REGISTRO "
+                        "sin credencial de Release 1")
         for senal in (signal.SIGINT, signal.SIGTERM):
             signal.signal(senal, lambda *_: central.detener())
         central.servir()

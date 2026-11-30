@@ -72,8 +72,11 @@ describe("API REST de WM_Registry", () => {
 
   test("en la BD solo queda el hash, y CENTRAL (Python) lo verifica", async () => {
     const { datos } = await alta("WS-04");
-    const fila = new DatabaseSync(bdTemporal.ruta).prepare(
+    // Se cierra al leer: en Windows un fichero abierto no se puede borrar al acabar.
+    const lectura = new DatabaseSync(bdTemporal.ruta);
+    const fila = lectura.prepare(
       "SELECT credencial_hash FROM estaciones WHERE id = 'WS-04'").get();
+    lectura.close();
     assert.doesNotMatch(fila.credencial_hash, new RegExp(datos.credencial));
     assert.match(fila.credencial_hash, /^pbkdf2_sha256\$200000\$/);
     assert.equal(await verificarCredencial(datos.credencial, fila.credencial_hash), true);
@@ -191,8 +194,10 @@ describe("API REST de WM_Registry", () => {
     await peticion("GET", `${API}/WS-04`, { credencial: "x".repeat(43) });
     await alta("WS-04");
     await peticion("DELETE", `${API}/WS-04`, { credencial: datos.credencial });
-    const filas = new DatabaseSync(bdTemporal.ruta).prepare(
+    const lectura = new DatabaseSync(bdTemporal.ruta);
+    const filas = lectura.prepare(
       "SELECT accion, resultado, origen_tipo, origen_id, ip, detalle FROM auditoria ORDER BY id").all();
+    lectura.close();
     assert.deepEqual(filas.map((f) => `${f.accion}:${f.resultado}`),
       ["REGISTRY_ALTA:OK", "AUTH_KO:KO", "REGISTRY_KO:KO", "REGISTRY_BAJA:OK"]);
     for (const fila of filas) {

@@ -16,6 +16,7 @@ import shutil
 import socket
 import sqlite3
 import ssl
+import sys
 import tempfile
 import threading
 import unittest
@@ -148,6 +149,9 @@ class PruebasTlsSockets(unittest.TestCase):
         for en_claro in (b"REGISTRO", b"WS-01", b"Parque", b"PING"):
             self.assertNotIn(en_claro, bytes(espia.visto))
 
+    @unittest.skipIf(sys.platform == "win32",
+                     "Windows corta la conexión (RST) si llegan datos tras shutdown(SHUT_RD), "
+                     "así que el Monitor no ve el EOT; CENTRAL se despliega en Linux")
     def test_parar_central_cierra_la_sesion_con_eot_cifrado(self):
         conexion = conectar("127.0.0.1", self.central.puerto, 2,
                             contexto_tls_cliente(self.certs["ca"]))

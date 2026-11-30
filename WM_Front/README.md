@@ -9,10 +9,23 @@ enunciado y siguiendo el tutorial «Servicios web – API REST con Node.js».
 - `GET /salud` devuelve el estado del propio Front.
 - **Solo consulta.** `POST`, `PUT` y `DELETE` sobre `/api` responden `405`. Las órdenes (bloquear, activar, restaurar claves) se dan desde WM_Central, porque el Front es público.
 
-Hoy el dashboard usa `GET /api/estado` de la Release 1: estaciones, riegos en
-curso, mensajes de CENTRAL y estado de Kafka. Cuando API_Central v1 (#12, #17)
-envíe registro, clave y alerta climática, sus columnas aparecerán solas. El
-resto (operarios, clima y mensajes de WM_W) es el Issue #23.
+El dashboard (Issue #23) consulta cada 2 s API_Central v1 (`/api/v1/estado`,
+`/estaciones`, `/operarios`, `/clima` y `/eventos`) y muestra lo que pide el
+enunciado (p. 5):
+
+- **Estaciones:** estado y motivo de fuera de servicio, conexión, registro
+  (alta o baja y fecha), token (vigente desde cuándo, revocado o sin
+  autenticar; nunca el valor), problemas de comunicación, alerta climática y
+  agua suministrada.
+- **Riegos en curso** y **operarios** (última actividad y riegos en curso).
+- **Clima y alertas de WM_W:** ciudad, temperatura, tiempo y alerta de cada
+  estación, y los mensajes de CENTRAL sobre WM_W.
+- **Errores y avisos** de CENTRAL y todos sus mensajes.
+- **Auditoría reciente:** aparece sola cuando exista `GET /api/v1/auditoria`
+  (Issue #18).
+
+Todo el texto se escribe con `textContent`: una ubicación o una ciudad con
+HTML se muestra como texto.
 
 ## Puesta en marcha
 

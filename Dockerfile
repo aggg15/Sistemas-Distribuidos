@@ -12,6 +12,7 @@ COPY WM_Central/ ./WM_Central/
 # laboratorio se indica el módulo al lanzarla (docs/DESPLIEGUE_AWS.md, apartado 7).
 COPY WM_WS/ ./WM_WS/
 COPY WM_FO/ ./WM_FO/
+COPY WM_W/ ./WM_W/
 COPY scripts/gestionar_bd.py ./scripts/gestionar_bd.py
 # Para generar los certificados TLS en el servidor sin instalar nada (deploy/arrancar_aws.sh).
 COPY scripts/generar_certificados.py ./scripts/generar_certificados.py

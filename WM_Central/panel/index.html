@@ -222,6 +222,7 @@
     <div class="grupo">
       <button data-accion="BLOQUEAR"><i style="background:#e8890c"></i>Bloquear WS</button>
       <button data-accion="ACTIVAR"><i style="background:#2da44e"></i>Activar WS</button>
+      <button data-accion="REVOCAR"><i style="background:#cf222e"></i>Revocar claves</button>
     </div>
     <span class="separador"></span>
     <label><input id="todas" type="checkbox"> Aplicar a todas</label>
@@ -287,6 +288,9 @@
     ["DISPONIBLE", "Disponibles"], ["REGANDO", "Regando"], ["FUGA", "Con fuga"],
     ["FUERA_SERVICIO", "Fuera de servicio"], ["DESCONECTADA", "Desconectadas"],
   ];
+  const MOTIVOS_FS = {
+    BLOQUEO: "Bloqueo manual", CLAVE_REVOCADA: "Clave revocada", CLIMA: "Alerta climática",
+  };
   let seleccionada = null;   // ws_id de la fila seleccionada
   let ultimas = [];          // últimas estaciones recibidas
 
@@ -357,6 +361,11 @@
       ["Caudalímetro", conectada ? "OK" : "–"],
       ["Detector de fuga", !conectada ? "–" : (e.averia ? "FUGA" : "OK")],
       ["Electroválvula", e.estado === "REGANDO" ? "ABIERTA" : "CERRADA"],
+      ["Fuera de servicio por", MOTIVOS_FS[e.motivo_fuera_servicio] || "–"],
+      ["Alerta climática", !e.alerta_clima ? "No"
+        : (e.alerta_detalle && e.alerta_detalle.motivo ? `Sí (${e.alerta_detalle.motivo})` : "Sí")],
+      ["Clave de cifrado", e.clave_revocada ? "REVOCADA (falta reautenticar)" : "vigente"],
+      ["Comunicación", e.incidencia || "OK"],
     ];
     const dl = crear("dl");
     for (const [clave, valor] of filas) dl.append(crear("dt", "", clave), crear("dd", "", valor));
@@ -423,6 +432,11 @@
     if (!todas && !seleccionada) {
       resultado.className = "error";
       resultado.textContent = "Selecciona una estación o marca «Aplicar a todas».";
+      return;
+    }
+    if (accion === "REVOCAR" && todas) {
+      resultado.className = "error";
+      resultado.textContent = "Las claves se revocan de una estación concreta.";
       return;
     }
     const destino = todas ? null : seleccionada;

@@ -153,10 +153,27 @@ ejecuta dentro de un `ssl.SSLSocket`.
 
 | Petición del Monitor | Respuesta de CENTRAL |
 |---|---|
-| `AUTENTICAR#<ws_id>#<credencial>` | `OK#<ws_id>#<clave>` · `KO#WS_NO_REGISTRADA` · `KO#WS_DADA_DE_BAJA` · `KO#CREDENCIAL_INVALIDA` · `KO#ID_EN_USO` · `KO#ERROR_BD` |
-| `PING#<ws_id>` | `OK` · `KO#CLAVE_REVOCADA` (y cierre de la sesión) |
+| `AUTENTICAR#<ws_id>#<credencial>` | `OK#<ws_id>#<clave>` · `KO#WS_NO_REGISTRADA` · `KO#WS_DADA_DE_BAJA` · `KO#CREDENCIAL_INVALIDA` · `KO#CREDENCIAL_CADUCADA` · `KO#ID_EN_USO` · `KO#ERROR_BD` |
+| `PING#<ws_id>` | `OK` · `KO#CLAVE_REVOCADA` (la sesión sigue abierta, ver §3.4) |
 | `AVERIA#<ws_id>` / `RESUELTA#<ws_id>` | `OK` |
-| `REGISTRO#<ws_id>#<ubicacion>` | Solo en modo compatibilidad R1 (`--sin-seguridad`), para pruebas. |
+| `REGISTRO#<ws_id>#<ubicacion>` | `KO#AUTENTICACION_REQUERIDA`. Solo se admite con `--sin-seguridad` (compatibilidad R1, pruebas). |
+
+Implementado en [#7](https://github.com/aggg15/Sistemas-Distribuidos/issues/7):
+
+- **Caducidad (guía: «Tokens caducables»).** CENTRAL rechaza con
+  `KO#CREDENCIAL_CADUCADA` una credencial emitida hace más de
+  `--caducidad-credencial` horas (`WM_CADUCIDAD_CREDENCIAL_H`, 24 por defecto),
+  contadas desde `fecha_alta`. Para renovarla: baja y alta en el Registry.
+- **Clave única por WS y estable.** La primera autenticación genera la clave
+  Fernet y la guarda en `clave_cifrado`; las siguientes (reconexiones del
+  Monitor, reinicios de CENTRAL) devuelven la misma, para que el Engine pueda
+  seguir descifrando. Solo cambia tras una revocación o una baja.
+- **Auditoría:** `AUTH_OK`, `AUTH_KO` (con el motivo) y `CLAVE_EMITIDA`, con la
+  IP de `getpeername()`; nunca la credencial ni la clave.
+- **Monitor** ([#4](https://github.com/aggg15/Sistemas-Distribuidos/issues/4)): menú *1 Alta · 2 Baja · 3 Autenticarse de nuevo · 4 Ver
+  estado*; credencial en `data/ws_<ID>.cred` (0600, volumen `wm-monitor` en
+  Docker). Ante un rechazo por credencial no se cierra: avisa y espera a que se
+  corrija desde el menú. Mensaje «WM_Registry no responde» si el Registry cae.
 
 ### 3.3 Monitor ↔ Engine — [#8](https://github.com/aggg15/Sistemas-Distribuidos/issues/8)
 
@@ -179,6 +196,48 @@ solicitudes de `wm.peticiones` con origen WS. Siguen en claro las solicitudes y
 notificaciones del FO (p. 5) y `wm.estado_red` (decisión D8). Órdenes nuevas
 para el clima: `PARADA_CLIMA` y `REANUDAR_CLIMA` ([#15](https://github.com/aggg15/Sistemas-Distribuidos/issues/15)).
 
+Implementado en [#9](https://github.com/aggg15/Sistemas-Distribuidos/issues/9) y [#10](https://github.com/aggg15/Sistemas-Distribuidos/issues/10):
+
+- **Regla única en los dos extremos:** si la estación tiene clave, todo lo
+  suyo va cifrado con ella. CENTRAL (`abrir_sobre`) y el Engine rechazan un
+  sobre que no descifra, un mensaje en claro de una estación con clave y un
+  sobre cuyo `ws_id` interior no coincide con el exterior (suplantación). Sin
+  clave (`--sin-seguridad`) todo sigue en claro como en Release 1. Con
+  seguridad, CENTRAL no envía órdenes a una estación sin clave.
+- **Mensajes de la guía:** CENTRAL muestra «Imposible conectar con WS X.
+  Mensajes no comprensibles» y el Engine «Mensajes con WM_Central no
+  comprensibles», solo al empezar el problema (no en cada mensaje), y «…
+  restablecida» al resolverse. CENTRAL lo audita como `MENSAJE_RECHAZADO` y el
+  panel lo enseña en el detalle de la estación.
+- **Simulación desde el menú del Engine:** opción 6 «Simular clave errónea»
+  (cifra y descifra con otra clave al azar) y 7 «Restaurar la clave correcta».
+- **Revocación** (botón «Revocar claves» del panel, solo de una estación):
+  CENTRAL corta el riego en curso, borra `clave_cifrado`, audita
+  `CLAVE_REVOCADA` y deja la WS FUERA_SERVICIO. La sesión TLS **no** se cierra:
+  el siguiente `PING` responde `KO#CLAVE_REVOCADA`, el Monitor descarta la clave
+  (el Engine recibe `REVOCADA`) y avisa de que use la opción 3 del menú. Al
+  reautenticarse recibe una clave nueva y la estación vuelve a DISPONIBLE. Lo
+  que el Engine aún envíe con la clave vieja en ese segundo se descarta sin
+  alarma.
+
+Implementado en [#15](https://github.com/aggg15/Sistemas-Distribuidos/issues/15) (núcleo; la entrada REST llega con #17):
+
+- `GestorRiegos.alerta_clima(ws_id, activa, detalle)` guarda `alerta_clima` y
+  `alerta_detalle` en la BD (sobrevive a un reinicio), envía al Engine
+  `PARADA_CLIMA`/`REANUDAR_CLIMA` (cifradas como cualquier orden) y audita
+  `ALERTA_CLIMA`/`ALERTA_CANCELADA`. **No** llama a `interrumpir`. Si WM_W repite
+  una alerta que ya está activa, solo se actualiza el detalle: no se reenvía la
+  orden ni se vuelve a auditar.
+- Prioridad de estados: DESCONECTADA > FUGA > FUERA_SERVICIO (bloqueo o clave
+  revocada) > REGANDO > FUERA_SERVICIO (clima) > DISPONIBLE. Así el riego en
+  curso termina por TIEMPO y después la WS queda fuera de servicio. El estado
+  expuesto incluye `motivo_fuera_servicio` (`BLOQUEO`, `CLAVE_REVOCADA` o
+  `CLIMA`), y las solicitudes se deniegan con «Alerta climática».
+- Al cancelar la alerta la WS vuelve a DISPONIBLE salvo que siga bloqueada o
+  revocada. El Engine, con la alerta activa, rechaza `INICIAR_RIEGO` con motivo
+  `CLIMA` sin cortar el riego en curso. El FO no cambia: ve FUERA_SERVICIO en
+  `wm.estado_red`.
+
 ### 3.5 API_Central (prefijo `/api/v1`) — [#12](https://github.com/aggg15/Sistemas-Distribuidos/issues/12), [#16](https://github.com/aggg15/Sistemas-Distribuidos/issues/16), [#17](https://github.com/aggg15/Sistemas-Distribuidos/issues/17), [#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18)
 
 | Método y ruta | Uso | Acceso |
@@ -196,6 +255,77 @@ para el clima: `PARADA_CLIMA` y `REANUDAR_CLIMA` ([#15](https://github.com/aggg1
 | `PUT /clima/{ws_id}` | Lectura informativa de WM_W | Token de WM_W |
 
 Se mantienen `GET /api/estado` y `POST /api/orden` de Release 1.
+
+Implementado en [#12](https://github.com/aggg15/Sistemas-Distribuidos/issues/12) (`WM_Central/api_central.py`, servido por el mismo
+servidor HTTP del panel, puerto `--http`/`WM_HTTP_PORT`, 8080 por defecto):
+
+| Ruta (GET) | Respuesta |
+|---|---|
+| `/api/v1/estado` | `{kafka: {conectado, broker}, estaciones: {DISPONIBLE: n, …}, total_estaciones, alertas_activas, riegos_en_curso}` |
+| `/api/v1/estaciones` | `{estaciones: [estación]}`: todas las de la BD, también las dadas de alta que nunca se han conectado (DESCONECTADA) |
+| `/api/v1/estaciones/{ws_id}` | `{ws_id, ubicacion, estado, motivo_fuera_servicio, conectada, averia, bloqueada, ultima_conexion, registro: {estado, fecha_alta, fecha_baja}, clave: {vigente, emitida, revocada}, incidencia, alerta_clima: {activa, detalle}, riego, volumen_total_l}` |
+| `/api/v1/operarios` | `{operarios: [{fo_id, nombre, ultima_actividad, total_riegos, riegos_en_curso: [{riego_id, ws_id}]}]}` |
+| `/api/v1/riegos?activos=1` | `{riegos: [riego]}` en curso; sin `activos` (o `0`), historial del más reciente al más antiguo (`limite`, 100 por defecto, máximo 1000) |
+| `/api/v1/riegos/{id}` | `{riego_id, ws_id, fo_id, origen, inicio, fin, duracion_s, volumen_l, motivo_fin, en_curso}` (+ `caudal_lpm` si está en curso) |
+| `/api/v1/eventos` | `{eventos: [{nivel, texto}]}`: últimos 100 mensajes de CENTRAL |
+| `/api/v1/auditoria` | `{auditoria: [{id, fecha, origen_tipo, origen_id, ip, accion, resultado, detalle}]}` con filtros `desde`, `hasta`, `accion`, `ws_id`, `limite` ([#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18), §3.7) |
+
+- Errores siempre en JSON `{"error": "…"}`: 404 (ruta o recurso inexistente),
+  400 (parámetro no válido) y 405 (método aún no admitido en una ruta conocida;
+  las operaciones llegan con #16 y #17).
+- `Cache-Control: no-store` en todas las respuestas. Con `WM_API_CORS_ORIGIN`
+  se añade `Access-Control-Allow-Origin` y `OPTIONS` responde al *preflight*.
+- Las estaciones se leen con las columnas públicas de la BD: de la clave solo
+  sale si hay una vigente y cuándo se emitió; nunca la credencial ni la clave.
+- `panel_remoto.py` (panel en ECS) también reenvía las consultas `/api/v1/…`.
+
+Implementado en [#17](https://github.com/aggg15/Sistemas-Distribuidos/issues/17) (rutas de WM_W, cabecera `Authorization: Bearer <WM_W_TOKEN>`):
+
+| Ruta | Cuerpo | Respuesta |
+|---|---|---|
+| `PUT /api/v1/alertas/{ws_id}` | `{"motivo", "ciudad"?, "temperatura_c"?, "condicion"?}` | 200 con la estación (como `GET /estaciones/{ws_id}`) |
+| `DELETE /api/v1/alertas/{ws_id}` | — | 204, haya o no alerta |
+| `PUT /api/v1/clima/{ws_id}` | `{"ciudad"?, "temperatura_c"?, "condicion"?}` | 200 con la lectura y `recibida` |
+| `GET /api/v1/alertas` · `GET /api/v1/clima` | — | Alertas activas · últimas lecturas (públicas) |
+
+- **Idempotencia (D10):** repetir el `PUT` solo actualiza el detalle; no se
+  reenvía `PARADA_CLIMA` ni se audita otra vez. `DELETE` sin alerta no tiene
+  efectos. Ambos llaman a `GestorRiegos.alerta_clima` ([#15](https://github.com/aggg15/Sistemas-Distribuidos/issues/15)), que audita
+  `ALERTA_CLIMA`/`ALERTA_CANCELADA` con la IP de WM_W.
+- **Token:** CENTRAL lo lee de `WM_W_TOKEN` (en AWS, en el `.env` que usa
+  `docker-compose.yml`). Se compara con `hmac.compare_digest`. Sin token o con
+  uno erróneo: 401 y auditoría `AUTH_KO` (`origen_tipo` WM_W, motivo
+  `TOKEN_WM_W`). Si CENTRAL no tiene `WM_W_TOKEN`, estas rutas responden 503 y
+  avisa al arrancar; el resto de la API funciona igual.
+- **Validación:** solo se aceptan esos campos; textos de 1 a 100 caracteres y
+  `temperatura_c` numérica entre −100 y 100. Errores 400, estación inexistente
+  404 y cuerpo JSON no válido 400.
+- Una estación dada de alta que aún no se ha conectado también admite la
+  alerta: se guarda en la BD y la tendrá al conectarse (no se envía orden al
+  Engine porque no hay Engine). Las lecturas de clima solo viven en memoria.
+
+WM_W, implementado en [#19](https://github.com/aggg15/Sistemas-Distribuidos/issues/19)–[#21](https://github.com/aggg15/Sistemas-Distribuidos/issues/21) (`WM_W/`, solo biblioteca estándar; `scripts/wm_w.sh|.bat IP_CENTRAL`):
+
+- **Ciclo cada 4 s** (`--intervalo`, `WM_W_INTERVALO`) con una consulta a
+  OpenWeather por ciudad distinta, aunque la compartan varias estaciones. La
+  temperatura llega en Kelvin (p. 8) y se pasa a °C.
+- **Regla:** HELADA si baja de 0 °C; NIEVE con `Snow`; LLUVIA con `Rain`,
+  `Drizzle` o `Thunderstorm`. Si no, se puede regar.
+- **Avisos a CENTRAL:** `PUT /clima/{ws_id}` en cada ciclo; `PUT`/`DELETE
+  /alertas/{ws_id}` solo cuando cambia el resultado y, además, se repite la
+  alerta cada 60 s por si CENTRAL se reinició. La primera lectura de cada
+  estación envía también `DELETE` si el clima es bueno, para limpiar una alerta
+  que quedara de otra ejecución. Quitar la ciudad a una estación cancela su
+  alerta.
+- **Fallos:** si OpenWeather no da datos de una ciudad (429, caída…) se
+  mantiene el último estado y no se cancela nada; si API_Central no responde,
+  se reintenta en el siguiente ciclo. Cada fallo se avisa una vez y otra al
+  resolverse. Con más de 60 consultas por minuto (más de 4 ciudades cada 4 s)
+  se avisa de que se supera el plan gratuito.
+- **Ciudades** en `data/localizaciones.json` (fuera de Git): se cambian por
+  menú o a mano y el siguiente ciclo ya las usa ([#20](https://github.com/aggg15/Sistemas-Distribuidos/issues/20)).
+  Secretos en variables de entorno o en `data/openweather.key` y
+  `data/wm_w.token`.
 
 ### 3.6 Esquema SQLite — [#1](https://github.com/aggg15/Sistemas-Distribuidos/issues/1), [#14](https://github.com/aggg15/Sistemas-Distribuidos/issues/14)
 
@@ -221,6 +351,48 @@ Tabla nueva `auditoria (id, fecha, origen_tipo, origen_id, ip, accion, resultado
 `ALERTA_CLIMA`, `ALERTA_CANCELADA`, `REGISTRY_MODIFICACION` (cambio de ubicación), `RIEGO_SOLICITADO`, `RIEGO_DENEGADO`,
 `RIEGO_INICIADO`, `RIEGO_FINALIZADO`, `MENSAJE_RECHAZADO`, `API_OPERACION`,
 `ERROR`. La telemetría de cada segundo no se audita.
+
+Implementado en [#14](https://github.com/aggg15/Sistemas-Distribuidos/issues/14) (`common/auditoria.py`):
+
+- `Auditoria(bd, ruta_jsonl).registrar(accion, resultado, origen_tipo,
+  origen_id, ip, **detalle)`. Catálogo cerrado (`ACCIONES`), orígenes `WS`,
+  `FO`, `WM_W`, `REGISTRY`, `API`, `CENTRAL` y resultado `OK`/`KO`: un evento
+  fuera del catálogo se descarta con un aviso.
+- **Doble persistencia:** tabla `auditoria` (compartida con WM_Registry) y
+  `data/auditoria.jsonl` junto a la BD, una línea JSON por evento con el mismo
+  instante en los dos. Si falla una se guarda en la otra; si fallan las dos,
+  se avisa en el log y CENTRAL sigue: `registrar` nunca lanza excepciones.
+  Cada fallo se avisa al empezar y otra vez al resolverse.
+- **Filtro de secretos:** en el detalle se sustituye por `[OCULTO]` todo campo
+  cuyo nombre sea o contenga credencial, clave, token, hash, password,
+  authorization, api_key o appid, también dentro de diccionarios y listas, y
+  se borran `Bearer …` y `appid=…` de los textos. Los textos se acotan a 500
+  caracteres.
+- **Consulta con filtros:** `Auditoria.consultar(desde, hasta, accion, ws_id,
+  limite)` y `scripts/gestionar_bd.py auditoria --accion AUTH_KO --ws WS-04
+  --desde 2026-12-01`, con las fechas en hora de Madrid.
+- CENTRAL, el gestor de riegos y API_Central auditan a través de este módulo.
+
+Eventos auditados, implementado en [#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18) (WM_Registry ya auditaba alta, baja,
+modificación y `AUTH_OK`/`AUTH_KO` con la IP del cliente):
+
+| Origen | Acciones | IP |
+|---|---|---|
+| WS (socket del Monitor) | `AUTH_OK`, `AUTH_KO`, `CLAVE_EMITIDA`, `WS_CONECTADA`, `WS_DESCONECTADA`, `FUGA`, `FUGA_RESUELTA`, `MENSAJE_RECHAZADO`; `RIEGO_INICIADO` (evento del Engine) | `getpeername()` del Monitor |
+| FO | `RIEGO_SOLICITADO`, `RIEGO_DENEGADO` | IP **declarada** en la `SOLICITUD` (`detalle.ip_declarada`) |
+| CENTRAL | `WS_CAMBIO_ESTADO` (`de`, `a`), `WS_BLOQUEADA`, `WS_ACTIVADA`, `CLAVE_REVOCADA`, `RIEGO_FINALIZADO`, `ERROR` (Kafka, BD, mensaje de Kafka que no se puede procesar) | — |
+| API | `API_OPERACION` (órdenes del panel, `POST /api/orden`) | cliente HTTP |
+| WM_W | `ALERTA_CLIMA`, `ALERTA_CANCELADA`, `AUTH_KO` (token no válido) | cliente HTTP |
+
+- El FO calcula su IP con un socket UDP «conectado» a Kafka (no envía nada;
+  solo elige la interfaz) y la añade a la `SOLICITUD` en el campo `ip`.
+  CENTRAL la acepta solo si es una IP válida y tolera que falte.
+- Los errores de Kafka se auditan al empezar, no en cada reintento; los
+  cambios de estado se detectan cada 0,5 s comparando con la vuelta anterior.
+- La telemetría de cada segundo no se audita.
+- `GET /api/v1/auditoria?desde=&hasta=&accion=&ws_id=&limite=` (más recientes
+  primero; fechas ISO 8601, sin zona se toman como UTC; límite 1–500; acción
+  del catálogo; errores 400). El Front muestra los últimos 20.
 
 ## 4. Decisiones técnicas
 
@@ -342,6 +514,14 @@ El FO solo habla por Kafka y CENTRAL no ve su IP. Se añade un campo `ip` a la
 «IP declarada». Detrás del NAT del laboratorio la IP declarada es privada y la
 observable sería la pública. La IP de la WS se toma de `getpeername()` del
 socket del Monitor.
+
+### D13. Auditoría consultable sin token — [#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18)
+
+`GET /api/v1/auditoria` es pública, como el resto de consultas, para que el
+Front (también público, D7) la muestre. Es aceptable porque la auditoría
+nunca guarda secretos (`common/auditoria.py` los filtra) y la API es de solo
+lectura. Lo que sí expone son las IPs de las WS y de los FO; en un despliegue
+real se protegería con el token de operación ([#16](https://github.com/aggg15/Sistemas-Distribuidos/issues/16)).
 
 ### D10. Modelo REST de alertas climáticas — [#17](https://github.com/aggg15/Sistemas-Distribuidos/issues/17), [#21](https://github.com/aggg15/Sistemas-Distribuidos/issues/21)
 

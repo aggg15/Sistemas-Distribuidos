@@ -138,6 +138,248 @@ certificados montados en Docker y generados por `deploy/arrancar_aws.sh`,
 **Revisión humana:** pendiente. Se ejecutaron las pruebas con Python 3.9 y
 3.14, CENTRAL y el Monitor reales por TLS en local y CENTRAL en Docker.
 
+### 2026-11-29 · Revisión de #50–#52 e Issues #4, #7 y #8 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «Tienes en C:\Users\Usuario\Desktop\Uni\SD los nuevos archivos para
+esta practica y en el github los hitos para hacer. Primero analiza lo que hace
+falta»; después «1, 2, 3 y 4, recuerda que los cambios en git los hago yo»
+(1 = revisar y fusionar los PR abiertos, 2 = ruta de seguridad, 3 = ruta de
+servicios, 4 = auditoría, despliegue y memoria).
+
+**Resultado:**
+
+- Revisión de los PR #50, #51 y #52: correctos; orden de fusión #50 → #52 → #51
+  (el #50 arregla el `database is locked` que hacía fallar una prueba del #51).
+  Dos fallos solo de Windows arreglados aquí: la prueba del EOT al parar CENTRAL
+  (Windows responde con RST tras `shutdown(SHUT_RD)`; se omite en Windows) y dos
+  pruebas de Node que no cerraban la BD (`EBUSY` al borrarla).
+- #7: `AUTENTICAR#id#credencial` en CENTRAL con verificación PBKDF2, caducidad
+  configurable (la guía pide «Tokens caducables»), clave Fernet única y estable
+  por WS, auditoría `AUTH_OK`/`AUTH_KO`/`CLAVE_EMITIDA` con IP y `--sin-seguridad`
+  para el modo R1.
+- #4 y #8: menú del Monitor, cliente HTTPS del Registry, credencial en
+  `data/ws_<ID>.cred`, entrega de la clave al Engine (`CLAVE#…`, `REVOCADA`).
+- `tests/test_autenticacion.py` (17 pruebas). Prueba de extremo a extremo con
+  los programas reales (Registry en Node.js, CENTRAL, Monitor y Engine): alta,
+  autenticación, clave en el Engine, baja y nueva alta; ni la credencial ni la
+  clave aparecen en los logs.
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issues #9 y #10 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «vale, pues seguimos» (continuar la ruta de seguridad con el
+cifrado de Kafka y la revocación de claves).
+
+**Resultado:**
+
+- #9: sobre `{"ws_id", "cifrado"}` en `wm.ordenes`, `wm.eventos_ws` y las
+  solicitudes de la WS; misma regla de rechazo en CENTRAL y en el Engine,
+  mensajes de «no comprensibles»/«restablecida» solo en el cambio, auditoría
+  `MENSAJE_RECHAZADO` y opción del menú del Engine para simular una clave errónea.
+- #10: acción `REVOCAR` en el gestor y botón en el panel; `KO#CLAVE_REVOCADA`
+  en el PING sin cerrar la sesión; el Monitor descarta la clave y espera a la
+  opción 3 del menú.
+- `tests/test_cifrado_kafka.py` (11 pruebas) y una prueba de extremo a extremo
+  de la revocación con Monitor y CENTRAL reales por TLS.
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issue #15 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #15».
+
+**Resultado:**
+
+- Alerta climática en el núcleo de CENTRAL: indicador persistente separado del
+  bloqueo y de la revocación, prioridad de estados que deja terminar el riego
+  en curso, `motivo_fuera_servicio`, denegación con «Alerta climática»,
+  órdenes `PARADA_CLIMA`/`REANUDAR_CLIMA` y auditoría.
+- Engine: `suspendida_clima`, rechazo de riegos nuevos con motivo `CLIMA` y
+  estado en el menú. Panel: motivo de fuera de servicio y alerta en el detalle.
+- 6 pruebas nuevas en `tests/test_riegos.py` que cubren los criterios de
+  aceptación del Issue (riego en curso, sin riego, cancelación, bloqueo
+  manual que se mantiene, reinicio de CENTRAL).
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issue #12 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #12».
+
+**Resultado:**
+
+- `WM_Central/api_central.py`: enrutador por método y patrón de ruta sin
+  dependencias de HTTP, con los recursos de estado, estaciones, operarios,
+  riegos y eventos de la tabla de ARCHITECTURE.md §3.5. Une la BD (columnas
+  públicas) con el estado en memoria de CENTRAL.
+- `panel_web.py` sirve `/api/v1/…` además de las rutas de Release 1, con
+  errores en JSON, `no-store` y CORS opcional (`WM_API_CORS_ORIGIN`).
+  `panel_remoto.py` reenvía también estas consultas.
+- `tests/test_api_central.py` (8 pruebas), incluida una que comprueba que ni
+  la credencial, ni su hash, ni la clave aparecen en ninguna respuesta.
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issue #17 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #17».
+
+**Resultado:**
+
+- Rutas de WM_W en API_Central: `PUT`/`DELETE /alertas/{ws_id}` (idempotentes,
+  llaman a `GestorRiegos.alerta_clima`), `PUT /clima/{ws_id}` y las consultas
+  `GET /alertas` y `GET /clima`. El enrutador distingue ahora el método (405
+  si la ruta existe con otro).
+- Autenticación con `Authorization: Bearer <WM_W_TOKEN>` y `hmac.compare_digest`;
+  los rechazos se auditan como `AUTH_KO` con la IP. Validación estricta del
+  cuerpo.
+- Una alerta para una estación que aún no se ha conectado se guarda en la BD.
+- `docker-compose.yml` pasa a CENTRAL `WM_W_TOKEN`, `WM_API_CORS_ORIGIN` y
+  `WM_SIN_SEGURIDAD`, que antes no llegaba al contenedor.
+- 7 pruebas nuevas en `tests/test_api_central.py`.
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issue #19 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #19».
+
+**Resultado:**
+
+- `WM_W/openweather.py`: cliente de «Current weather data» por ciudad con
+  `urllib` (sin dependencias nuevas). Pide la temperatura en Kelvin, como en el
+  JSON del enunciado (p. 8), y la convierte a °C. Errores tipados (401, 404,
+  429, caída o timeout, respuesta no válida) con mensajes propios que nunca
+  incluyen la API key. Key desde `OPENWEATHER_API_KEY` o un fichero `*.key`.
+  Prueba manual: `python WM_W/openweather.py "Alicante,ES"`.
+- `.env.example` con los nombres de las variables, sin valores.
+- `tests/test_openweather.py` (8 pruebas) contra un OpenWeather falso.
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issue #20 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #20».
+
+**Resultado:**
+
+- `WM_W/localizaciones.py`: ciudades por estación en `data/localizaciones.json`
+  (fuera de Git), releídas cuando cambian la fecha de modificación o el tamaño
+  del fichero y escritas de forma atómica. Un fichero con errores no borra las
+  ciudades: se avisa una vez y se mantienen las anteriores.
+- `WM_W/WM_W.py` (primera versión): menú para ver las estaciones de CENTRAL
+  (`GET /api/v1/estaciones`) con su ciudad, asignar o cambiar una ciudad
+  (comprobada antes en OpenWeather: si no existe no se guarda) y quitarla.
+- `tests/test_localizaciones.py` (10 pruebas). Prueba manual del menú con la
+  entrada redirigida, que destapó un carácter («→») que la consola de Windows
+  no puede escribir.
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issue #21 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #21».
+
+**Resultado:**
+
+- `WM_W/WM_W.py`: ciclo cada 4 s en un hilo, una consulta por ciudad, regla de
+  alerta (HELADA, NIEVE, LLUVIA), avisos a API_Central solo al cambiar (más un
+  reenvío cada 60 s), tolerancia a fallos de OpenWeather y de CENTRAL y
+  opción del menú «Ver últimas lecturas y alertas». Sin teclado (Docker sin
+  `-it`) funciona sin menú.
+- `scripts/wm_w.sh` y `scripts/wm_w.bat`; el `Dockerfile` copia `WM_W/`.
+- `tests/test_wm_w.py` (11 pruebas), dos de ellas con el cliente HTTP real
+  contra el servidor de API_Central de CENTRAL: la helada deja la estación
+  FUERA_SERVICIO por CLIMA y el buen tiempo la restaura; con un token erróneo
+  no cambia nada.
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issue #23 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #23».
+
+**Resultado:**
+
+- Dashboard del Front sobre API_Central v1: estaciones (estado y motivo,
+  conexión, registro, token sin su valor, comunicación, alerta), riegos en
+  curso, operarios, clima y alertas de WM_W, mensajes de WM_W, errores y
+  avisos, todos los mensajes de CENTRAL y una sección de auditoría que
+  aparecerá con #18. Indicador de WM_W según la última lectura recibida.
+- Se mantiene la decisión D7: el Front es de solo consulta, aunque el Issue
+  proponía acciones; las órdenes siguen en el panel de CENTRAL.
+- 6 pruebas nuevas en `WM_Front/test/front.test.js` para las funciones de
+  texto y filtrado del dashboard.
+- Prueba en el navegador con una CENTRAL local (sin Kafka) y datos enviados
+  por la API, incluida una ubicación y una ciudad con HTML, que se muestran
+  como texto. Vista móvil sin desplazamiento horizontal de la página. La
+  prueba destapó que la consulta a la auditoría, aún inexistente, daba un 404
+  cada 2 s: ahora se reintenta cada 30 s.
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issue #14 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #14».
+
+**Resultado:**
+
+- `common/auditoria.py`: catálogo cerrado de acciones y orígenes, filtro de
+  secretos (por nombre de campo y en textos), escritura en SQLite y en
+  `data/auditoria.jsonl` con tolerancia a fallos de cada una y consulta con
+  filtros.
+- Los seis puntos que ya auditaban (CENTRAL, gestor de riegos y API_Central)
+  pasan a usar el módulo. `gestionar_bd.py auditoria` admite `--accion`,
+  `--ws` y `--desde`.
+- `tests/test_auditoria.py` (11 pruebas): doble escritura, secretos, BD
+  bloqueada, fichero no escribible, los dos a la vez y filtros.
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issue #18 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #18».
+
+**Resultado:**
+
+- CENTRAL audita conexiones y desconexiones, fugas, cambios de estado,
+  bloqueos y activaciones, solicitudes, denegaciones, inicio y fin de riego,
+  errores de Kafka y de BD y las órdenes del panel, con la IP del Monitor en
+  los eventos de la WS (tabla en ARCHITECTURE.md §3.7).
+- El FO añade su IP («declarada») a la `SOLICITUD`; CENTRAL la valida.
+- `GET /api/v1/auditoria` con filtros; decisión D13 (pública, sin secretos).
+- Prueba de punta a punta en `tests/test_auditoria.py` con CENTRAL, un
+  Monitor por socket, el Engine simulado y solicitudes de FO: aparecen todos
+  los eventos del enunciado, las IPs correctas y nada de telemetría.
+- Al ejecutar las pruebas salieron dos problemas que ya están corregidos: la
+  IP del FO se calculaba al crear el operario (resolver un nombre que no
+  existe tardaba segundos; ahora se calcula en la primera solicitud) y una
+  prueba borraba la BD mientras otro hilo aún escribía la auditoría (en
+  Windows no se puede borrar un fichero abierto).
+
+**Revisión humana:** pendiente.
+
+### 2026-11-29 · Issue #27 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #27».
+
+**Resultado:**
+
+- `docker-compose.yml`: WM_Registry y el Front salen del perfil `release2`;
+  `docker compose up -d --build` levanta CENTRAL, Kafka, Registry y Front.
+  CENTRAL y el Registry comparten el volumen `wm-datos` y `certs/` (solo
+  lectura).
+- `deploy/arrancar_aws.sh`: construye el Registry y el Front en la instancia
+  (Docker Hub solo tiene la imagen de CENTRAL), recrea los tres servicios tras
+  regenerar el certificado y muestra sus URLs; avisa si falta `WM_W_TOKEN`.
+- La imagen de Python ya incluía `WM_W/` y `cryptography`; los `.dockerignore`
+  de las carpetas de Node ya excluían `node_modules` y las pruebas.
+- Sin Docker en el PC de desarrollo: comprobada la sintaxis del script y del
+  compose; la prueba con contenedores queda pendiente de hacerla el equipo.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

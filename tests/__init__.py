@@ -7,5 +7,5 @@ from pathlib import Path
 import sys
 
 RAIZ = Path(__file__).resolve().parent.parent
-for carpeta in (RAIZ, RAIZ / "WM_Central", RAIZ / "WM_WS", RAIZ / "WM_FO"):
+for carpeta in (RAIZ, RAIZ / "WM_Central", RAIZ / "WM_WS", RAIZ / "WM_FO", RAIZ / "WM_W"):
     sys.path.insert(0, str(carpeta))

@@ -1,8 +1,13 @@
-# Comunicaciones locales: CENTRAL, Monitor de prueba y Kafka en modo KRaft.
+# Parte cloud de Water Management (Release 2): CENTRAL (sockets TLS 9999 y
+# API_Central/panel 8080), Kafka en modo KRaft (9092), WM_Registry (HTTPS 8443)
+# y el Front (8000). CENTRAL y el Registry comparten la BD (volumen wm-datos).
 #
-#   docker compose up -d kafka arrancar solo el broker
-#   docker compose logs kafka  ver qué pasa
-#   docker compose down        parar
+#   docker compose up -d --build   arrancar los cuatro servicios
+#   docker compose up -d kafka     arrancar solo el broker
+#   docker compose logs registry   ver qué pasa en un servicio
+#   docker compose down            parar (los datos siguen en wm-datos)
+#
+# Secretos (WM_W_TOKEN...) en el fichero .env, que no se sube a Git (.env.example).
 #
 # Para que otros PCs del laboratorio se conecten, arrancar indicando la IP
 # de este equipo:  KAFKA_HOST=192.168.1.20 docker compose up -d kafka
@@ -29,6 +34,11 @@ services:
       #   python scripts/generar_certificados.py IP_PUBLICA
       # WM_SIN_TLS=1 los deja en claro (solo pruebas, como en Release 1).
       WM_SIN_TLS: ${WM_SIN_TLS:-}
+      # WM_SIN_SEGURIDAD=1: modo Release 1 sin credenciales ni cifrado (pruebas).
+      WM_SIN_SEGURIDAD: ${WM_SIN_SEGURIDAD:-}
+      # Token que debe presentar WM_W en API_Central (en el .env, nunca en Git).
+      WM_W_TOKEN: ${WM_W_TOKEN:-}
+      WM_API_CORS_ORIGIN: ${WM_API_CORS_ORIGIN:-}
     volumes:
       - wm-datos:/app/data
       - ./certs:/app/certs:ro
@@ -86,14 +96,12 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
 
   # --- Release 2: servicios REST en Node.js + Express ----------------------
-  # Van en el perfil release2 para que el despliegue de Release 1 no cambie
-  # hasta cerrar #27/#28. Al nombrarlos se arrancan igualmente:
-  #   python scripts/generar_certificados.py IP_PUBLICA     (crea certs/)
-  #   docker compose up -d --build central kafka registry front
+  # Necesitan los certificados de certs/ (python scripts/generar_certificados.py
+  # IP_PUBLICA, o deploy/arrancar_aws.sh en AWS) y se construyen en la propia
+  # máquina: docker compose up -d --build levanta los cuatro servicios.
 
   # WM_Registry: alta y baja de estaciones por HTTPS (WM_Registry/README.md).
   registry:
-    profiles: [release2]
     build: ./WM_Registry
     image: ${WM_REGISTRY_IMAGE:-wm-registry:local}
     ports:
@@ -113,7 +121,6 @@ services:
 
   # Front: dashboard público que consume API_Central (WM_Front/README.md).
   front:
-    profiles: [release2]
     build: ./WM_Front
     image: ${WM_FRONT_IMAGE:-wm-front:local}
     ports:
