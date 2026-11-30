@@ -1,4 +1,5 @@
-"""API_Central v1: consultas REST de estaciones, operarios y riegos (Issue #12)."""
+"""API_Central v1: consultas REST (Issue #12), rutas de WM_W (#17) y
+operaciones de control con token (#16)."""
 
 import json
 import tempfile
@@ -12,6 +13,7 @@ from WM_Central import CentralTCP, SesionMonitor
 from panel_web import RegistroEventos, crear_panel
 
 TOKEN = "token-de-wm-w-para-pruebas"
+TOKEN_API = "token-de-operacion-para-pruebas"
 
 try:
     from tests.test_autenticacion import CREDENCIAL, dar_de_alta
@@ -20,7 +22,9 @@ except ImportError:
     HAY_CRYPTOGRAPHY = False
 
 
-class PruebasApiCentral(unittest.TestCase):
+class BaseApiCentral(unittest.TestCase):
+    """CENTRAL con BD temporal y el servidor HTTP del panel en un puerto libre."""
+
     def setUp(self):
         temporal = tempfile.TemporaryDirectory()
         self.addCleanup(temporal.cleanup)
@@ -36,7 +40,7 @@ class PruebasApiCentral(unittest.TestCase):
             lambda topic, mensaje, clave: self.publicados.append(mensaje) or True)
         self.servidor = crear_panel(self.central, RegistroEventos(), host="127.0.0.1",
                                     puerto=0, origen_cors="http://front.local",
-                                    token_wm_w=TOKEN)
+                                    token_wm_w=TOKEN, token_api=TOKEN_API)
         threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
         self.addCleanup(self.servidor.server_close)
         self.addCleanup(self.servidor.shutdown)
@@ -77,6 +81,11 @@ class PruebasApiCentral(unittest.TestCase):
                                              "volumen_l": 0.4, "segundos": 2})
         return riego_id
 
+    def ordenes(self, tipo):
+        return [m for m in self.publicados if m.get("tipo") == tipo]
+
+
+class PruebasApiCentral(BaseApiCentral):
     def test_resumen(self):
         datos = self.get("/api/v1/estado")
         self.assertEqual(datos["total_estaciones"], 2)
@@ -154,9 +163,6 @@ class PruebasApiCentral(unittest.TestCase):
         self.assertEqual({e["ws_id"] for e in estado["estaciones"]}, {"WS-01"})
 
     # --- WM_W: alertas y clima (Issue #17) -----------------------------------
-
-    def ordenes(self, tipo):
-        return [m for m in self.publicados if m.get("tipo") == tipo]
 
     def test_alerta_sin_token_o_con_token_erroneo(self):
         alerta = {"motivo": "HELADA"}
@@ -257,6 +263,160 @@ class PruebasApiCentral(unittest.TestCase):
                 texto = json.dumps(datos)
                 for secreto in (clave, CREDENCIAL, hash_guardado):
                     self.assertNotIn(secreto, texto)
+
+
+class PruebasOperacionesApi(BaseApiCentral):
+    """Operaciones de control de API_Central (Issue #16)."""
+
+    def operar(self, metodo, ruta, cuerpo=None, token=TOKEN_API):
+        return self.pedir(ruta, metodo, cuerpo, token)[:2]
+
+    def auditoria(self, accion):
+        return self.central.auditoria.consultar(accion=accion)
+
+    def test_sin_token_o_con_token_erroneo_responde_401_y_no_hace_nada(self):
+        operaciones = [
+            ("PUT", "/api/v1/estaciones/WS-01/estado", {"accion": "BLOQUEAR"}),
+            ("PUT", "/api/v1/estaciones/estado", {"accion": "BLOQUEAR"}),
+            ("POST", "/api/v1/riegos", {"ws_id": "WS-01", "duracion_s": 30}),
+            ("DELETE", "/api/v1/estaciones/WS-01/clave", None),
+        ]
+        # El token de WM_W no sirve para operar: cada cliente tiene el suyo.
+        with self.assertLogs("WM_Central", "WARNING") as avisos:
+            for token in (None, "", "otro-token", TOKEN):
+                for metodo, ruta, cuerpo in operaciones:
+                    with self.subTest(token=token, metodo=metodo, ruta=ruta):
+                        self.assertEqual(self.operar(metodo, ruta, cuerpo, token)[0], 401)
+        self.assertNotIn(TOKEN_API, "\n".join(avisos.output))
+        self.assertEqual(self.publicados, [])
+        self.assertEqual(self.get("/api/v1/estaciones/WS-01")["estado"], "DISPONIBLE")
+        rechazos = self.auditoria("AUTH_KO")
+        self.assertEqual(len(rechazos), 16)
+        self.assertEqual({(r["origen_tipo"], r["ip"]) for r in rechazos}, {("API", "127.0.0.1")})
+        self.assertNotIn(TOKEN_API, json.dumps(rechazos))
+        self.assertEqual(self.auditoria("API_OPERACION"), [])
+
+    def test_bloquear_y_activar_una_estacion(self):
+        codigo, estacion = self.operar("PUT", "/api/v1/estaciones/WS-01/estado",
+                                       {"accion": "BLOQUEAR"})
+        self.assertEqual((codigo, estacion["estado"], estacion["motivo_fuera_servicio"]),
+                         (200, "FUERA_SERVICIO", "BLOQUEO"))
+        self.assertEqual(self.ordenes("BLOQUEAR"), [{"tipo": "BLOQUEAR", "ws_id": "WS-01"}])
+        operacion = self.auditoria("API_OPERACION")[0]
+        self.assertEqual((operacion["origen_tipo"], operacion["origen_id"], operacion["ip"],
+                          operacion["resultado"]), ("API", "WS-01", "127.0.0.1", "OK"))
+        self.assertEqual(operacion["detalle"]["operacion"], "BLOQUEAR")
+        self.assertEqual(len(self.auditoria("WS_BLOQUEADA")), 1, "mismo efecto que el panel")
+
+        codigo, estacion = self.operar("PUT", "/api/v1/estaciones/WS-01/estado",
+                                       {"accion": "ACTIVAR"})
+        self.assertEqual((codigo, estacion["estado"]), (200, "DISPONIBLE"))
+        self.assertEqual(len(self.ordenes("ACTIVAR")), 1)
+
+    def test_bloquear_todas(self):
+        self.central.registro.registrar("WS-02", "Jardín", sesion=object())
+        codigo, datos = self.operar("PUT", "/api/v1/estaciones/estado", {"accion": "BLOQUEAR"})
+        self.assertEqual((codigo, datos), (200, {"accion": "BLOQUEAR",
+                                                 "estaciones": ["WS-01", "WS-02"]}))
+        self.assertEqual({e["estado"] for e in self.get("/api/v1/estaciones")["estaciones"]},
+                         {"FUERA_SERVICIO"})
+        self.assertEqual(len(self.ordenes("BLOQUEAR")), 2)
+
+    def test_iniciar_riego(self):
+        codigo, riego = self.operar("POST", "/api/v1/riegos", {"ws_id": "WS-01", "duracion_s": 30})
+        self.assertEqual(codigo, 202)
+        self.assertEqual((riego["ws_id"], riego["duracion_s"], riego["estado"]),
+                         ("WS-01", 30, "SOLICITADO"))
+        orden = self.ordenes("INICIAR_RIEGO")
+        self.assertEqual(len(orden), 1)
+        self.assertEqual((orden[0]["riego_id"], orden[0]["duracion_s"]), (riego["riego_id"], 30))
+        self.assertEqual(len(self.auditoria("RIEGO_SOLICITADO")), 1)
+        # El Engine aún no ha confirmado, pero la estación ya está reservada.
+        codigo, datos = self.operar("POST", "/api/v1/riegos", {"ws_id": "WS-01", "duracion_s": 30})
+        self.assertEqual(codigo, 409, datos)
+        self.assertEqual(len(self.ordenes("INICIAR_RIEGO")), 1)
+
+    def test_no_se_riega_una_estacion_fuera_de_servicio(self):
+        self.central.gestor.alerta_clima("WS-01", True, {"motivo": "HELADA"})
+        codigo, datos = self.operar("POST", "/api/v1/riegos", {"ws_id": "WS-01", "duracion_s": 30})
+        self.assertEqual(codigo, 409)
+        self.assertIn("FUERA_SERVICIO", datos["error"])
+        self.assertEqual(self.ordenes("INICIAR_RIEGO"), [])
+        self.assertEqual(self.auditoria("API_OPERACION")[0]["resultado"], "KO")
+
+    def test_peticiones_de_control_no_validas(self):
+        casos = [
+            ("PUT", "/api/v1/estaciones/WS-01/estado", {}, 400),
+            ("PUT", "/api/v1/estaciones/WS-01/estado", {"accion": "INICIAR"}, 400),
+            ("PUT", "/api/v1/estaciones/WS-01/estado", {"accion": "REVOCAR"}, 400),
+            ("PUT", "/api/v1/estaciones/WS-01/estado", [1], 400),
+            ("PUT", "/api/v1/estaciones/WS-01/estado", b"{no es json", 400),
+            ("PUT", "/api/v1/estaciones/estado", {"accion": "borrar"}, 400),
+            ("PUT", "/api/v1/estaciones/WS-99/estado", {"accion": "BLOQUEAR"}, 404),
+            ("PUT", "/api/v1/estaciones/WS-02/estado", {"accion": "BLOQUEAR"}, 409),
+            ("POST", "/api/v1/riegos", {"duracion_s": 30}, 400),
+            ("POST", "/api/v1/riegos", {"ws_id": 1, "duracion_s": 30}, 400),
+            ("POST", "/api/v1/riegos", {"ws_id": "WS-01"}, 400),
+            ("POST", "/api/v1/riegos", {"ws_id": "WS-01", "duracion_s": 0}, 400),
+            ("POST", "/api/v1/riegos", {"ws_id": "WS-01", "duracion_s": 3601}, 400),
+            ("POST", "/api/v1/riegos", {"ws_id": "WS-01", "duracion_s": True}, 400),
+            ("POST", "/api/v1/riegos", {"ws_id": "WS-01", "duracion_s": "30"}, 400),
+            ("POST", "/api/v1/riegos", {"ws_id": "WS-99", "duracion_s": 30}, 404),
+            ("POST", "/api/v1/riegos", {"ws_id": "WS-02", "duracion_s": 30}, 409),
+            ("DELETE", "/api/v1/estaciones/WS-99/clave", None, 404),
+            ("DELETE", "/api/v1/estaciones/WS-01/clave", None, 409),   # no tiene clave
+            ("POST", "/api/v1/estaciones/WS-01/estado", {"accion": "BLOQUEAR"}, 405),
+            ("DELETE", "/api/v1/riegos", None, 405),
+        ]
+        for metodo, ruta, cuerpo, esperado in casos:
+            with self.subTest(metodo=metodo, ruta=ruta, cuerpo=cuerpo):
+                codigo, datos = self.operar(metodo, ruta, cuerpo)
+                self.assertEqual(codigo, esperado, datos)
+                self.assertIn("error", datos)
+        self.assertEqual(self.publicados, [])
+        self.assertEqual(self.get("/api/v1/estaciones/WS-01")["estado"], "DISPONIBLE")
+
+    def test_revocar_sin_clave_no_corta_el_riego(self):
+        riego_id = self.regar()
+        self.assertEqual(self.operar("DELETE", "/api/v1/estaciones/WS-01/clave")[0], 409)
+        self.assertEqual(self.ordenes("PARAR"), [])
+        self.assertEqual(self.get(f"/api/v1/riegos/{riego_id}")["en_curso"], True)
+
+    def test_sin_token_configurado_las_operaciones_estan_desactivadas(self):
+        api = ApiCentral(self.central, token_wm_w=TOKEN)
+        codigo, datos = api.resolver("PUT", "/api/v1/estaciones/WS-01/estado",
+                                     {"accion": "BLOQUEAR"}, f"Bearer {TOKEN_API}")
+        self.assertEqual(codigo, 503)
+        self.assertIn("WM_API_TOKEN", datos["error"])
+        self.assertEqual(api.resolver("GET", "/api/v1/estaciones")[0], 200, "las consultas siguen")
+
+    def test_el_panel_de_release_1_sigue_sin_token(self):
+        peticion = urllib.request.Request(
+            self.base + "/api/orden", method="POST", headers={"Content-Type": "application/json"},
+            data=json.dumps({"accion": "BLOQUEAR", "ws_id": "WS-01"}).encode())
+        with urllib.request.urlopen(peticion, timeout=2) as respuesta:
+            self.assertEqual(respuesta.status, 200)
+        self.assertEqual(self.get("/api/v1/estaciones/WS-01")["estado"], "FUERA_SERVICIO")
+
+    @unittest.skipUnless(HAY_CRYPTOGRAPHY, "Hace falta cryptography (requirements.txt)")
+    def test_revocar_clave_deja_la_estacion_fuera_de_servicio(self):
+        dar_de_alta(self.bd, "WS-03")
+        sesion = SesionMonitor(self.central.registro, exigir_autenticacion=True)
+        sesion.procesar(f"AUTENTICAR#WS-03#{CREDENCIAL}")
+        self.assertEqual(self.get("/api/v1/estaciones/WS-03")["clave"]["vigente"], True)
+        with self.assertLogs("WM_Central", "WARNING"):
+            codigo, estacion = self.operar("DELETE", "/api/v1/estaciones/WS-03/clave")
+        self.assertEqual(codigo, 200)
+        self.assertEqual((estacion["estado"], estacion["motivo_fuera_servicio"]),
+                         ("FUERA_SERVICIO", "CLAVE_REVOCADA"))
+        self.assertEqual((estacion["clave"]["vigente"], estacion["clave"]["revocada"]),
+                         (False, True))
+        self.assertIsNone(self.central.registro.clave_de("WS-03"))
+        self.assertEqual(len(self.auditoria("CLAVE_REVOCADA")), 1)
+        self.assertEqual(self.auditoria("API_OPERACION")[0]["detalle"]["operacion"], "REVOCAR")
+        # Revocar otra vez: ya no hay clave.
+        self.assertEqual(self.operar("DELETE", "/api/v1/estaciones/WS-03/clave")[0], 409)
+        self.assertEqual(len(self.auditoria("CLAVE_REVOCADA")), 1)
 
 
 if __name__ == "__main__":

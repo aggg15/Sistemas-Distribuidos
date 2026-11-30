@@ -271,8 +271,7 @@ servidor HTTP del panel, puerto `--http`/`WM_HTTP_PORT`, 8080 por defecto):
 | `/api/v1/auditoria` | `{auditoria: [{id, fecha, origen_tipo, origen_id, ip, accion, resultado, detalle}]}` con filtros `desde`, `hasta`, `accion`, `ws_id`, `limite` ([#18](https://github.com/aggg15/Sistemas-Distribuidos/issues/18), §3.7) |
 
 - Errores siempre en JSON `{"error": "…"}`: 404 (ruta o recurso inexistente),
-  400 (parámetro no válido) y 405 (método aún no admitido en una ruta conocida;
-  las operaciones llegan con #16 y #17).
+  400 (parámetro no válido) y 405 (método no admitido en una ruta conocida).
 - `Cache-Control: no-store` en todas las respuestas. Con `WM_API_CORS_ORIGIN`
   se añade `Access-Control-Allow-Origin` y `OPTIONS` responde al *preflight*.
 - Las estaciones se leen con las columnas públicas de la BD: de la clave solo
@@ -303,6 +302,35 @@ Implementado en [#17](https://github.com/aggg15/Sistemas-Distribuidos/issues/17)
 - Una estación dada de alta que aún no se ha conectado también admite la
   alerta: se guarda en la BD y la tendrá al conectarse (no se envía orden al
   Engine porque no hay Engine). Las lecturas de clima solo viven en memoria.
+
+Implementado en [#16](https://github.com/aggg15/Sistemas-Distribuidos/issues/16) (operaciones de control, cabecera `Authorization: Bearer <WM_API_TOKEN>`):
+
+| Ruta | Cuerpo | Respuesta |
+|---|---|---|
+| `PUT /api/v1/estaciones/{ws_id}/estado` | `{"accion": "BLOQUEAR"\|"ACTIVAR"}` | 200 con la estación |
+| `PUT /api/v1/estaciones/estado` | `{"accion": "BLOQUEAR"\|"ACTIVAR"}` | 200 `{accion, estaciones: [ws_id]}` (todas las del registro) |
+| `POST /api/v1/riegos` | `{"ws_id", "duracion_s"}` (1–3600) | 202 `{riego_id, ws_id, duracion_s, estado: "SOLICITADO"}` |
+| `DELETE /api/v1/estaciones/{ws_id}/clave` | — | 200 con la estación (`FUERA_SERVICIO`, motivo `CLAVE_REVOCADA`) |
+
+- **Mismo efecto que el panel de R1:** llaman a `GestorRiegos.ordenar`,
+  `iniciar` y `revocar`, y reutilizan `validar_orden` (ahora en
+  `api_central.py`; `panel_web.py` la reexporta).
+- **Token:** `WM_API_TOKEN` (en el `.env` de la instancia), distinto de
+  `WM_W_TOKEN`: el token de WM_W no sirve para operar. Sin token o con uno
+  erróneo, 401 y `AUTH_KO` (`origen_tipo` API, motivo `TOKEN_API`). Si CENTRAL
+  no tiene `WM_API_TOKEN`, estas rutas responden 503 y las consultas siguen.
+- **Auditoría:** cada operación aceptada o rechazada por el estado de la
+  estación se registra como `API_OPERACION` (`origen_tipo` API, IP del
+  cliente, `operacion`, `ruta`), además de los eventos de siempre
+  (`WS_BLOQUEADA`, `RIEGO_SOLICITADO`, `CLAVE_REVOCADA`…).
+- **Errores:** 400 (cuerpo o acción no válidos), 404 (la estación no está en
+  la BD), 409 (no se ha conectado desde que arrancó CENTRAL, no está
+  DISPONIBLE para regar o no tiene clave que revocar). Una petición rechazada
+  no tiene efectos: revocar sin clave no corta el riego en curso.
+- **202 en `POST /riegos`:** la orden ya está en Kafka, pero el riego empieza
+  cuando el Engine lo confirma; su evolución se consulta en `GET /riegos/{id}`.
+- `POST /api/orden` sigue sin token para el panel de CENTRAL (D12), y el
+  Front sigue siendo de solo consulta (D7).
 
 WM_W, implementado en [#19](https://github.com/aggg15/Sistemas-Distribuidos/issues/19)–[#21](https://github.com/aggg15/Sistemas-Distribuidos/issues/21) (`WM_W/`, solo biblioteca estándar; `scripts/wm_w.sh|.bat IP_CENTRAL`):
 

@@ -91,3 +91,7 @@ if [ -z "${WM_W_TOKEN:-}" ]; then
     echo
     echo "AVISO: el .env no define WM_W_TOKEN: API_Central rechazará a WM_W (503)."
 fi
+if [ -z "${WM_API_TOKEN:-}" ]; then
+    echo
+    echo "AVISO: el .env no define WM_API_TOKEN: las operaciones de control de API_Central responderán 503."
+fi

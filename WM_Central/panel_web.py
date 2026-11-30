@@ -6,7 +6,9 @@ Usa solo la biblioteca estándar (http.server). Rutas:
   POST /api/orden    {"accion": "INICIAR"|"BLOQUEAR"|"ACTIVAR"|"REVOCAR",
                       "ws_id": "WS-04" o null para todas (REVOCAR exige una),
                       "duracion_s": 30}
-  GET  /api/v1/...   API_Central v1 (api_central.py)
+  GET  /api/v1/...   API_Central v1 (api_central.py); las operaciones de control
+                     de v1 exigen WM_API_TOKEN, /api/orden se mantiene para el
+                     panel de Release 1 (ARCHITECTURE.md, D12)
 
 Con WM_API_CORS_ORIGIN se añade Access-Control-Allow-Origin a las respuestas
 (por ejemplo, para un Front servido desde otro origen sin proxy).
@@ -20,14 +22,14 @@ import os
 from pathlib import Path
 import threading
 
-from api_central import PREFIJO, ApiCentral
+# validar_orden y PeticionNoValida se reexportan: el panel y las pruebas de R1
+# las importan desde aquí.
+from api_central import PREFIJO, ApiCentral, PeticionNoValida, validar_orden  # noqa: F401
 
 LOG = logging.getLogger("WM_Central")
 
 PAGINA = Path(__file__).resolve().parent / "panel" / "index.html"
 MAX_CUERPO = 10_000      # bytes: una orden es un JSON pequeño
-MAX_DURACION_S = 3600
-ACCIONES = ("INICIAR", "BLOQUEAR", "ACTIVAR", "REVOCAR")
 
 
 class RegistroEventos(logging.Handler):
@@ -50,34 +52,8 @@ class RegistroEventos(logging.Handler):
             return list(self._eventos)
 
 
-class PeticionNoValida(Exception):
-    pass
-
-
-def validar_orden(datos, estaciones):
-    if not isinstance(datos, dict):
-        raise PeticionNoValida("Se esperaba un objeto JSON")
-    accion = datos.get("accion")
-    if accion not in ACCIONES:
-        raise PeticionNoValida(f"Acción no válida: usa {', '.join(ACCIONES)}")
-    ws_id = datos.get("ws_id")
-    if accion == "REVOCAR" and ws_id is None:
-        # El enunciado habla de las claves «de una WS específica».
-        raise PeticionNoValida("Las claves se revocan de una estación concreta")
-    if ws_id is not None and ws_id not in estaciones:
-        raise PeticionNoValida("La estación no existe")
-    duracion_s = None
-    if accion == "INICIAR":
-        duracion_s = datos.get("duracion_s")
-        # bool es un int en Python: se descarta explícitamente.
-        if (not isinstance(duracion_s, int) or isinstance(duracion_s, bool)
-                or not 0 < duracion_s <= MAX_DURACION_S):
-            raise PeticionNoValida(f"Duración entre 1 y {MAX_DURACION_S} segundos")
-    return accion, ws_id, duracion_s
-
-
-def crear_manejador(central, eventos, origen_cors=None, token_wm_w=None):
-    api = ApiCentral(central, eventos, token_wm_w=token_wm_w)
+def crear_manejador(central, eventos, origen_cors=None, token_wm_w=None, token_api=None):
+    api = ApiCentral(central, eventos, token_wm_w=token_wm_w, token_api=token_api)
 
     class ManejadorPanel(BaseHTTPRequestHandler):
         def _es_api(self):
@@ -194,15 +170,19 @@ def crear_manejador(central, eventos, origen_cors=None, token_wm_w=None):
 
 
 def crear_panel(central, eventos, host="0.0.0.0", puerto=8080, origen_cors=None,
-                token_wm_w=None):
+                token_wm_w=None, token_api=None):
     """Devuelve el servidor sin arrancar: servidor.serve_forever() en un hilo.
 
     token_wm_w: token que debe presentar WM_W (por defecto, WM_W_TOKEN). Sin él,
     las rutas de WM_W responden 503 y el resto de la API funciona igual.
+    token_api: token de las operaciones de control (por defecto, WM_API_TOKEN);
+    sin él, esas rutas responden 503.
     """
     if origen_cors is None:
         origen_cors = os.getenv("WM_API_CORS_ORIGIN") or None
     if token_wm_w is None:
         token_wm_w = os.getenv("WM_W_TOKEN") or None
-    return ThreadingHTTPServer((host, puerto),
-                               crear_manejador(central, eventos, origen_cors, token_wm_w))
+    if token_api is None:
+        token_api = os.getenv("WM_API_TOKEN") or None
+    return ThreadingHTTPServer((host, puerto), crear_manejador(central, eventos, origen_cors,
+                                                               token_wm_w, token_api))
