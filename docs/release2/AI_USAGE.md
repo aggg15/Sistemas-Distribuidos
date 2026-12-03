@@ -426,7 +426,25 @@ cifrado de Kafka y la revocación de claves).
 - Procedimientos manuales M1–M5 (tcpdump, CA distinta, Kafka, historial, HTML
   en el Front) con la evidencia que hay que capturar.
 
-**Revisión humana:** pendiente. Las capturas de M1–M5 las hace el equipo.
+**Revisión humana:** pendiente.
+
+### 2026-12-03 · Issue #25 (evidencias manuales) · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «No puedes hacer tu las capturas?».
+
+**Resultado:**
+
+- Ejecución de los procedimientos M1–M5 con la parte cloud en Docker Compose
+  y la estación WS-07 (Monitor y Engine) en local. Los cinco pasan.
+- M1: `tcpdump` desde un contenedor en la red de CENTRAL y del Registry (en
+  macOS hace falta `sudo` para capturar); `tshark` y búsqueda de textos
+  sensibles en los bytes (0 apariciones).
+- M5: captura del Front con Chrome sin interfaz y comprobación por DevTools
+  (sin `<img>` ni `alert`).
+- Evidencias, sin credenciales ni rutas locales, en
+  `docs/release2/evidencias/seguridad/` (índice en su `README.md`).
+
+**Revisión humana:** pendiente.
 
 ## Prompts
 

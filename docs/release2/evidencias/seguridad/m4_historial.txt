@@ -1,0 +1,3 @@
+$ python scripts/buscar_secretos.py --historial
+0 posibles secretos en ficheros versionados e historial.
+(código de salida: 0)

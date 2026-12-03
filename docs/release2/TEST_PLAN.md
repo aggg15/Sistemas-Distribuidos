@@ -81,6 +81,9 @@ en el servidor, TLS < 1.2).
 
 ### 4.2 Procedimientos manuales (evidencias para la memoria)
 
+Ejecutados el 3/12/2026: los cinco pasan. Evidencias (capturas, salidas y
+ficheros `.pcap`) en [`evidencias/seguridad/`](evidencias/seguridad/README.md).
+
 Con la parte cloud en local (`docker compose up -d`, certificados de
 `python scripts/generar_certificados.py 127.0.0.1`) y una WS (Monitor y Engine)
 dada de alta y autenticada. Las auditorías se consultan con
@@ -146,3 +149,4 @@ dada de alta y autenticada. Las auditorías se consultan con
 | 17/11/2026 | `07a4dbd` | Local (macOS, Python 3.14, kafka-python 3.0.11) | REG-01 | 134 OK | Planificación (IA, revisión pendiente) | Salida de `python -m unittest` |
 | 27/11/2026 | rama `feat/r2-registry-front-node` | Local (macOS, Python 3.9.6 y 3.14, Node.js 26) y Docker Compose | REG-01, #3, #22, SEC-01 | Python y Node en verde; Registry + Front + CENTRAL en Docker | IA, revisión pendiente | Salida de `python -m unittest` y `npm test`; PR en GitHub |
 | 30/11/2026 | rama `test/r2-seguridad` | Local (macOS, Python 3.14, Node.js) | SEC-01…SEC-13 (automáticos), SEC-12 con `--historial` (60 commits) | 305 pruebas Python y `npm test` en verde; 0 posibles secretos | IA, revisión pendiente | Salida de `python -m unittest`, `npm test` y `scripts/buscar_secretos.py --historial` |
+| 03/12/2026 | `47f98d3` | Local (macOS, Python 3.14, Node.js 26) y Docker Compose (CENTRAL, Kafka, Registry, Front) | SEC-02, SEC-03, SEC-07, SEC-08, SEC-12, SEC-13 (manuales M1–M5) | Los cinco pasan: solo TLS 1.3 en la red, 3 `AUTH_KO`/`HANDSHAKE_TLS` con otra CA, Kafka solo con `cifrado`, inyecciones rechazadas, 0 secretos, HTML mostrado como texto | IA, revisión pendiente | [`evidencias/seguridad/`](evidencias/seguridad/README.md) |

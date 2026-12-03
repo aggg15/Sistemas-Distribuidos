@@ -1,0 +1,8 @@
+$ echo '{"tipo":"INICIAR_RIEGO","ws_id":"WS-07","riego_id":999,"duracion_s":30}' | kafka-console-producer.sh --bootstrap-server localhost:9092 --topic wm.ordenes
+
+--- Log del Engine (WS-07) tras la inyección ---
+12:20:12  ERROR: Mensajes con WM_Central no comprensibles
+
+$ grep -E "ABIERTA|riego 999" engine.log   # comprobación final
+12:17:23  Electroválvula ABIERTA: riego 1 durante 8 s (operario -)
+(solo se abrió la válvula para el riego 1, la orden legítima enviada desde el panel de CENTRAL)

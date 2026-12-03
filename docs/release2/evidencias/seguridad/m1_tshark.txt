@@ -1,0 +1,51 @@
+$ tshark -r m1_central.pcap -Y tls   /   tshark -r m1_registry.pcap -Y tls
+# trama  tiempo(s)  origen  destino  puerto  protocolo  información
+### m1_central.pcap
+4	0.000450000	172.19.0.1	172.19.0.3	9999	TLSv1	Client Hello
+6	0.014744000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Server Hello, Change Cipher Spec, Application Data, Application Data, Application Data, Application Data
+8	0.021028000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Change Cipher Spec, Application Data
+9	0.021053000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+10	0.021299000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+12	0.062285000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data, Application Data
+14	0.064568000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+15	0.065288000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+17	0.165930000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+19	0.166468000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+20	0.166670000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+22	0.166734000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+24	0.207310000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+26	0.207712000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+28	2.167757000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+30	2.169092000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+32	2.213234000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+34	2.215019000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+36	3.031097000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+38	3.031340000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+40	3.073413000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+42	3.077391000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+44	4.220429000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+46	4.221040000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+48	4.261138000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+50	4.262068000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+52	6.269604000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+54	6.270167000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+56	6.310653000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+58	6.312082000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+60	8.315593000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+62	8.316568000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+64	8.358384000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+66	8.360354000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+68	10.366046000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+70	10.367277000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+72	10.408866000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+74	10.410583000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+76	12.416243000	172.19.0.1	172.19.0.3	9999	TLSv1.3	Application Data
+78	12.417293000	172.19.0.3	172.19.0.1	58306	TLSv1.3	Application Data
+### m1_registry.pcap
+4	0.000882000	172.19.0.1	172.19.0.5	8443	TLSv1	Client Hello
+6	0.017638000	172.19.0.5	172.19.0.1	59718	TLSv1.3	Server Hello, Change Cipher Spec, Application Data, Application Data, Application Data, Application Data
+8	0.020393000	172.19.0.1	172.19.0.5	8443	TLSv1.3	Change Cipher Spec, Application Data
+9	0.020402000	172.19.0.1	172.19.0.5	8443	TLSv1.3	Application Data, Application Data
+11	0.035149000	172.19.0.5	172.19.0.1	59718	TLSv1.3	Application Data, Application Data
+12	0.067143000	172.19.0.5	172.19.0.1	59718	TLSv1.3	Application Data
+14	0.067644000	172.19.0.5	172.19.0.1	59718	TLSv1.3	Application Data

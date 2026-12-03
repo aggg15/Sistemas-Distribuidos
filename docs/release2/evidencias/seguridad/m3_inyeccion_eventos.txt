@@ -1,0 +1,20 @@
+$ echo '{"tipo":"RIEGO_FINALIZADO","ws_id":"WS-07","riego_id":999,"litros":5000}' | kafka-console-producer.sh --bootstrap-server localhost:9092 --topic wm.eventos_ws
+
+--- Log de WM_Central tras la inyección ---
+11:20:26  ERROR: Imposible conectar con WS WS-07. Mensajes no comprensibles (EN_CLARO)
+
+$ docker compose exec central python scripts/gestionar_bd.py auditoria --accion MENSAJE_RECHAZADO --desde 2026-12-03
+[
+  {
+    "id": 18,
+    "fecha": "2026-12-03T12:20:26+01:00",
+    "origen_tipo": "WS",
+    "origen_id": "WS-07",
+    "ip": null,
+    "accion": "MENSAJE_RECHAZADO",
+    "resultado": "KO",
+    "detalle": {
+      "motivo": "EN_CLARO"
+    }
+  }
+]

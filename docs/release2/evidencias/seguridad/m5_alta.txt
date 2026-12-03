@@ -1,0 +1,69 @@
+$ curl --cacert certs/ca.pem -X PUT https://127.0.0.1:8443/registry/v1/estaciones/WS-66 -H 'Content-Type: application/json' -d '{"ubicacion": "<img src=x onerror=alert(1)>"}'
+{
+  "ws_id": "WS-66",
+  "ubicacion": "<img src=x onerror=alert(1)>",
+  "estado_registro": "ALTA",
+  "fecha_alta": "2026-12-03T11:20:42+00:00",
+  "fecha_baja": null,
+  "credencial": "<oculta>"
+}
+
+$ curl http://localhost:8000/api/v1/estaciones
+{
+    "estaciones": [
+        {
+            "ws_id": "WS-07",
+            "ubicacion": "Huerto Norte",
+            "estado": "DISPONIBLE",
+            "motivo_fuera_servicio": null,
+            "conectada": true,
+            "averia": false,
+            "bloqueada": false,
+            "ultima_conexion": "2026-12-03T11:16:56+00:00",
+            "registro": {
+                "estado": "ALTA",
+                "fecha_alta": "2026-12-03T11:16:56+00:00",
+                "fecha_baja": null
+            },
+            "clave": {
+                "vigente": true,
+                "emitida": "2026-12-03T11:16:56+00:00",
+                "revocada": false
+            },
+            "incidencia": "Mensajes no comprensibles",
+            "alerta_clima": {
+                "activa": false,
+                "detalle": null
+            },
+            "riego": null,
+            "volumen_total_l": 2.15
+        },
+        {
+            "ws_id": "WS-66",
+            "ubicacion": "<img src=x onerror=alert(1)>",
+            "estado": "DESCONECTADA",
+            "motivo_fuera_servicio": null,
+            "conectada": false,
+            "averia": false,
+            "bloqueada": false,
+            "ultima_conexion": "2026-12-03T11:20:42+00:00",
+            "registro": {
+                "estado": "ALTA",
+                "fecha_alta": "2026-12-03T11:20:42+00:00",
+                "fecha_baja": null
+            },
+            "clave": {
+                "vigente": false,
+                "emitida": null,
+                "revocada": false
+            },
+            "incidencia": null,
+            "alerta_clima": {
+                "activa": false,
+                "detalle": null
+            },
+            "riego": null,
+            "volumen_total_l": 0.0
+        }
+    ]
+}

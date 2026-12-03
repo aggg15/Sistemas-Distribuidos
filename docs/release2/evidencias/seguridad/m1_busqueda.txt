@@ -1,0 +1,17 @@
+$ python herramientas/buscar_en_pcap.py . data/ws_WS-07.cred
+m1_central.pcap (22321 bytes)
+  ID de la estación (WS-07)                                      0 apariciones
+  Ubicación (Huerto Norte)                                       0 apariciones
+  Mensaje REGISTRO#                                              0 apariciones
+  Mensaje AUTENTICAR#                                            0 apariciones
+  Ruta /registry/v1/estaciones                                   0 apariciones
+  Campo "credencial"                                             0 apariciones
+  Credencial real de WS-07 (43 caracteres, no se muestra)        0 apariciones
+m1_registry.pcap (6493 bytes)
+  ID de la estación (WS-07)                                      0 apariciones
+  Ubicación (Huerto Norte)                                       0 apariciones
+  Mensaje REGISTRO#                                              0 apariciones
+  Mensaje AUTENTICAR#                                            0 apariciones
+  Ruta /registry/v1/estaciones                                   0 apariciones
+  Campo "credencial"                                             0 apariciones
+  Credencial real de WS-07 (43 caracteres, no se muestra)        0 apariciones
