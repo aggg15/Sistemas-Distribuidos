@@ -114,10 +114,29 @@ class PruebasRegistryHttps(unittest.TestCase):
         # Tras la baja, CENTRAL deniega la estación (KO#WS_NO_REGISTRADA).
         self.assertIsNone(self.bd.conectar_estacion("WS-04", "River Park"))
 
+    def handshakes_fallidos(self):
+        return [e for e in self.bd.listar_auditoria(accion="AUTH_KO")
+                if e["detalle"].get("motivo") == "HANDSHAKE_TLS"]
+
+    def esperar_handshakes_fallidos(self, cuantos):
+        """El Registry audita en su proceso: se espera a que aparezca en la BD."""
+        for _ in range(50):
+            eventos = self.handshakes_fallidos()
+            if len(eventos) >= cuantos:
+                return eventos
+            time.sleep(0.05)
+        return self.handshakes_fallidos()
+
     def test_cliente_con_otra_ca_no_conecta(self):
+        """SEC-02: el Monitor no confía en el servidor y el Registry lo audita."""
+        antes = len(self.handshakes_fallidos())
         otra = generar_en(self.carpeta / "otra", ["127.0.0.1"])
         with self.assertRaises(ssl.SSLCertVerificationError):
             self.peticion("GET", "/estaciones", contexto=contexto_tls_cliente(otra["ca"]))
+        eventos = self.esperar_handshakes_fallidos(antes + 1)
+        self.assertEqual(len(eventos), antes + 1)
+        self.assertEqual((eventos[0]["resultado"], eventos[0]["ip"]), ("KO", "127.0.0.1"))
+        self.assertEqual(eventos[0]["detalle"]["servicio"], "WM_Registry")
 
     def test_http_sin_tls_no_es_atendido(self):
         with socket.create_connection(("127.0.0.1", self.puerto), timeout=5) as conexion:
@@ -129,6 +148,19 @@ class PruebasRegistryHttps(unittest.TestCase):
         # El servidor TLS no entiende HTTP plano: corta o responde con una alerta TLS.
         self.assertNotIn(b"HTTP/1.1 200", respuesta)
         self.assertNotIn(b"WS-", respuesta)
+
+    def test_http_plano_queda_auditado(self):
+        """SEC-01: un alta por HTTP plano no se atiende y deja rastro en la auditoría."""
+        antes = len(self.handshakes_fallidos())
+        with socket.create_connection(("127.0.0.1", self.puerto), timeout=5) as conexion:
+            conexion.sendall(b"PUT /registry/v1/estaciones/WS-77 HTTP/1.1\r\nHost: x\r\n"
+                             b"Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+            try:
+                conexion.recv(1024)
+            except ConnectionResetError:
+                pass
+        self.assertEqual(len(self.esperar_handshakes_fallidos(antes + 1)), antes + 1)
+        self.assertIsNone(self.bd.obtener_estacion("WS-77"))
 
 
 @unittest.skipUnless(NODE and (REGISTRY / "node_modules" / "express").exists(),

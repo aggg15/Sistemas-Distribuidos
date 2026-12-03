@@ -23,7 +23,7 @@ se explica cómo se ha adaptado cada paso del tutorial a la práctica.
 - Errores: `{"error": "texto"}` con `400`, `401`, `404`, `409`, `413`, `503` (BD ocupada) o `500`.
 - Los IDs se pasan a mayúsculas. Ni el ID ni la ubicación pueden llevar `#`, porque es el separador del protocolo de sockets.
 - La credencial solo aparece en claro en la respuesta del alta. En la BD se guarda su hash PBKDF2, en el mismo formato que `common/seguridad.py`, para que CENTRAL pueda verificarla.
-- Cada alta, baja, cambio y fallo de autenticación queda en la tabla `auditoria` con la IP de origen (`python scripts/gestionar_bd.py auditoria`).
+- Cada alta, baja, cambio y fallo de autenticación queda en la tabla `auditoria` con la IP de origen (`python scripts/gestionar_bd.py auditoria`). También los handshakes TLS fallidos (HTTP plano, CA no fiable, TLS < 1.2), como `AUTH_KO` con motivo `HANDSHAKE_TLS`.
 
 ## Puesta en marcha
 

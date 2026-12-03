@@ -87,11 +87,34 @@ async function abrirBaseDatos(ruta, log = console) {
   }
 }
 
+/**
+ * Handshake TLS fallido (HTTP plano, CA que no confía en el servidor, TLS < 1.2...):
+ * se audita como AUTH_KO con la IP, igual que CENTRAL con los Monitores (SEC-01, SEC-02).
+ */
+function auditarTlsFallido(bd, log, fallo, socket) {
+  // Si el cliente corta (por ejemplo, porque no confía en la CA), el socket TLS
+  // ya no tiene IP: se usa la que se guardó al aceptar la conexión TCP
+  // (_parent es ese socket TCP; si una versión de Node lo cambia, queda sin IP).
+  const ip = String(socket?.remoteAddress ?? socket?._parent?.ipCliente ?? "");
+  try {
+    bd.auditar({
+      accion: "AUTH_KO", resultado: "KO", ip: ip.startsWith("::ffff:") ? ip.slice(7) : ip || null,
+      detalle: { motivo: "HANDSHAKE_TLS", servicio: "WM_Registry",
+                 error: String(fallo?.code ?? fallo?.message ?? fallo).slice(0, 200) },
+    });
+  } catch (error) {
+    // Auditar nunca debe tumbar el Registry.
+    log.error(`[Registry] No se pudo auditar un handshake TLS fallido: ${error.message}`);
+  }
+}
+
 /** Crea y arranca el servidor HTTPS. Devuelve { servidor, bd } cuando ya escucha. */
 async function arrancar(config, log = console) {
   const tls = leerCertificados(config);
   const bd = await abrirBaseDatos(config.db, log);
   const servidor = https.createServer({ ...tls, minVersion: "TLSv1.2" }, crearApp({ bd, log }));
+  servidor.on("connection", (socket) => { socket.ipCliente = socket.remoteAddress; });
+  servidor.on("tlsClientError", (fallo, socket) => auditarTlsFallido(bd, log, fallo, socket));
   servidor.on("close", () => bd.cerrar());
   await new Promise((resolver, rechazar) => {
     servidor.once("error", rechazar);

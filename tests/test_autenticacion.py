@@ -80,6 +80,23 @@ class PruebasAutenticacionCentral(unittest.TestCase):
         self.assertEqual(self.sesion().procesar("AUTENTICAR#WS-01#"), "KO#ID o credencial no validos")
         self.assertFalse(self.central.registro.estado().get("WS-01", {}).get("conectada"))
 
+    def test_cinco_credenciales_erroneas(self):
+        """SEC-04: cada intento fallido se rechaza y se audita con la IP, sin la credencial."""
+        erroneas = [f"{letra * 43}" for letra in "abcde"]
+        with self.assertLogs("WM_Central", "WARNING"):
+            for credencial in erroneas:
+                sesion = self.sesion()
+                self.assertEqual(sesion.procesar(f"AUTENTICAR#WS-01#{credencial}"),
+                                 "KO#CREDENCIAL_INVALIDA")
+                self.assertIsNone(sesion.ws_id)
+        rechazos = self.bd.listar_auditoria(accion="AUTH_KO", origen_id="WS-01")
+        self.assertEqual(len(rechazos), 5)
+        self.assertEqual({(e["resultado"], e["ip"]) for e in rechazos}, {("KO", "10.0.0.7")})
+        volcado = json.dumps(rechazos)
+        for credencial in erroneas:
+            self.assertNotIn(credencial, volcado)
+        self.assertIsNone(self.central.registro.clave_de("WS-01"), "no se emite ninguna clave")
+
     def test_credencial_caducada(self):
         with self.bd._conexion() as conexion:
             hace_dos_dias = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
