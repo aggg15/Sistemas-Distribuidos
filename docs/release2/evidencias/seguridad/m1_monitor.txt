@@ -1,0 +1,18 @@
+$ python WM_WS/WM_WS_M.py 127.0.0.1 9999 WS-07 "Huerto Norte" --puerto-engine 9107   # opción 1 (alta) y, después, opción 4 (estado)
+12:16:56  TLS con WM_Central (CA certs/ca.pem)
+12:16:56  Esperando al Engine en el puerto 9107
+12:16:56  WM_Registry en https://127.0.0.1:8443
+12:16:56  AVISO: Sin credencial de WM_Registry: da de alta la estación (opción 1 del menú)
+Alta en WM_Registry correcta. Credencial guardada en data/ws_WS-07.cred
+12:16:56  Conectando con WM_Central en 127.0.0.1:9999
+12:16:56  Autenticada en WM_Central: WS-07 | Huerto Norte
+12:16:56  CENTRAL informada: AVERIA
+12:16:59  Conexión del Engine desde ('127.0.0.1', 52729)
+12:16:59  Engine conectado y asignado a WS-07
+12:16:59  Clave de cifrado entregada al Engine
+12:16:59  Salud del Engine: OK
+12:16:59  CENTRAL informada: RESUELTA
+Estación: WS-07
+Credencial del Registry: sí
+Autenticada en WM_Central: sí
+Clave de cifrado: sí

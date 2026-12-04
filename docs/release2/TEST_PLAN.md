@@ -55,6 +55,64 @@ que necesitan Kafka real se omiten (como en R1) si no está disponible.
 | SEC-12 | Buscar secretos en el repositorio (`git grep` de patrones de claves, `.pem`, `.cred`, API key) | Sin resultados | R2-D01 |
 | SEC-13 | Inyección de HTML en ubicación o ciudad mostrada en el Front | Se muestra como texto | R2-040 |
 
+### 4.1 Cobertura automática
+
+Todas se ejecutan con `python -m unittest` y `npm test` (CI en cada PR).
+
+| ID | Pruebas | Manual |
+|---|---|---|
+| SEC-01 | `test_registry.py`: `test_http_sin_tls_no_es_atendido`, `test_http_plano_queda_auditado` | — |
+| SEC-02 | `test_registry.py`: `test_cliente_con_otra_ca_no_conecta`; `test_tls_sockets.py`: `test_monitor_con_otra_ca_no_se_conecta`, `test_certificado_para_otra_ip_es_rechazado`, `test_tls_anterior_a_1_2_es_rechazado`, `test_monitor_sin_tls_es_rechazado_y_auditado` | Captura del error (M2) |
+| SEC-03 | `test_tls_sockets.py`: `test_quien_escucha_la_red_no_ve_ids_ni_mensajes` (sockets CENTRAL ↔ Monitor) | Captura de tráfico (M1) |
+| SEC-04 | `test_autenticacion.py`: `test_cinco_credenciales_erroneas`, `test_auditoria_con_ip_y_sin_secretos` | — |
+| SEC-05 | `test_autenticacion.py`: `test_rechazos`; `registry.test.js`: baja lógica | — |
+| SEC-06 | `test_autenticacion.py`: `test_la_clave_es_unica_por_estacion_y_se_mantiene_al_reconectar`; `test_seguridad.py`: `test_claves_distintas_por_estacion` | — |
+| SEC-07 | `test_cifrado_kafka.py`: `test_las_ordenes_viajan_cifradas_con_la_clave_de_la_estacion`, `test_publica_cifrado_con_su_clave` | `kafka-console-consumer` (M3) |
+| SEC-08 | `test_cifrado_kafka.py`: `test_abrir_sobre`, `test_el_problema_se_avisa_y_audita_una_vez_y_se_avisa_al_resolverse` (CENTRAL), `test_un_iniciar_riego_inyectado_en_kafka_no_abre_la_valvula` (Engine) | Inyección con `kafka-console-producer` (M3) |
+| SEC-09 | `test_seguridad.py`: `test_cualquier_byte_manipulado_se_detecta`; `test_cifrado_kafka.py`: `test_un_byte_modificado_se_rechaza_y_se_audita`, `test_un_iniciar_riego_inyectado_en_kafka_no_abre_la_valvula` | — |
+| SEC-10 | `test_cifrado_kafka.py`: `test_revocar_deja_la_estacion_fuera_de_servicio_hasta_reautenticarse`; `test_autenticacion.py`: `test_revocacion_desde_central_y_nueva_clave_desde_el_menu`; `test_api_central.py`: `test_revocar_clave_deja_la_estacion_fuera_de_servicio` | — |
+| SEC-11 | `test_api_central.py`: `test_sin_token_o_con_token_erroneo_responde_401_y_no_hace_nada`, `test_alerta_sin_token_o_con_token_erroneo` | — |
+| SEC-12 | `test_seguridad_repositorio.py` (ficheros versionados); `test_seguridad.py`: `test_git_ignora_certificados_y_credenciales` | `scripts/buscar_secretos.py --historial` (M4) |
+| SEC-13 | `front.test.js`: `el dashboard escribe los datos como texto, nunca como HTML` (sin `innerHTML`) | Captura con HTML en la ubicación (M5) |
+
+WM_Registry y CENTRAL auditan los handshakes TLS fallidos como `AUTH_KO`
+con motivo `HANDSHAKE_TLS` y la IP del cliente (HTTP plano, CA que no confía
+en el servidor, TLS < 1.2).
+
+### 4.2 Procedimientos manuales (evidencias para la memoria)
+
+Ejecutados el 3/12/2026: los cinco pasan. Evidencias (capturas, salidas y
+ficheros `.pcap`) en [`evidencias/seguridad/`](evidencias/seguridad/README.md).
+
+Con la parte cloud en local (`docker compose up -d`, certificados de
+`python scripts/generar_certificados.py 127.0.0.1`) y una WS (Monitor y Engine)
+dada de alta y autenticada. Las auditorías se consultan con
+`python scripts/gestionar_bd.py auditoria --accion AUTH_KO` o en
+`GET /api/v1/auditoria`.
+
+- **M1 · Captura de tráfico (SEC-03).** `sudo tcpdump -i lo0 -A 'port 9999 or port 8443'`
+  (`-i any` en Linux) o Wireshark con el filtro `tcp.port in {9999 8443}`
+  durante el alta (opción 1 del menú del Monitor) y la autenticación.
+  Evidencia: captura en la que solo aparecen registros TLS (`Application
+  Data`) y no se leen el ID de la WS, la credencial ni la clave.
+- **M2 · CA distinta (SEC-02).** Generar otra CA en una carpeta temporal
+  (`python scripts/generar_certificados.py 127.0.0.1 --carpeta /tmp/otra`) y
+  arrancar el Monitor con `WM_CA_CERT=/tmp/otra/ca.pem`. Evidencia: el error
+  del Monitor («El certificado de WM_Central no es de confianza…») y las filas
+  `AUTH_KO`/`HANDSHAKE_TLS` de la auditoría.
+- **M3 · Kafka (SEC-07, SEC-08).** Leer los topics:
+  `docker exec wm-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic wm.ordenes --from-beginning`
+  (y `wm.eventos_ws`). Evidencia: solo `{"ws_id": …, "cifrado": "gAAAA…"}`.
+  Inyectar una orden en claro:
+  `echo '{"tipo":"INICIAR_RIEGO","ws_id":"WS-04","riego_id":999,"duracion_s":30}' | docker exec -i wm-kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic wm.ordenes`.
+  Evidencia: el Engine no riega y avisa de mensajes no comprensibles; lo mismo
+  en `wm.eventos_ws` hace que CENTRAL audite `MENSAJE_RECHAZADO`.
+- **M4 · Secretos en el historial (SEC-12).** `python scripts/buscar_secretos.py --historial`.
+  Evidencia: la salida con «0 posibles secretos».
+- **M5 · Inyección de HTML en el Front (SEC-13).** Dar de alta una estación
+  con ubicación `<img src=x onerror=alert(1)>` (o ponerla como ciudad en WM_W).
+  Evidencia: captura del Front mostrando el texto tal cual, sin ejecutar nada.
+
 ## 5. Escenarios de integración (INT) — [#26](https://github.com/aggg15/Sistemas-Distribuidos/issues/26)
 
 | ID | Escenario | Resultado esperado |
@@ -68,7 +126,7 @@ que necesitan Kafka real se omiten (como en R1) si no está disponible.
 | INT-07 | Cancelación de la alerta | WS DISPONIBLE sin reiniciar nada |
 | INT-08 | Cambio de ciudad por menú y por fichero en caliente | Efecto en el siguiente ciclo |
 | INT-09 | Alerta + bloqueo manual; cancelar alerta | Sigue bloqueada |
-| INT-10 | Front: todos los datos de la p. 5 visibles y acciones operativas | Capturas |
+| INT-10 | Front: todos los datos de la p. 5 visibles (solo consulta, D7) | Capturas |
 | INT-11 | Auditoría tras INT-01…INT-10 | Todas las acciones del catálogo aparecen con fecha, origen e IP |
 | INT-12 | OpenWeather no disponible / 429 | WM_W conserva el último estado y lo informa; sin cancelaciones falsas |
 
@@ -90,3 +148,5 @@ que necesitan Kafka real se omiten (como en R1) si no está disponible.
 |---|---|---|---|---|---|---|
 | 17/11/2026 | `07a4dbd` | Local (macOS, Python 3.14, kafka-python 3.0.11) | REG-01 | 134 OK | Planificación (IA, revisión pendiente) | Salida de `python -m unittest` |
 | 27/11/2026 | rama `feat/r2-registry-front-node` | Local (macOS, Python 3.9.6 y 3.14, Node.js 26) y Docker Compose | REG-01, #3, #22, SEC-01 | Python y Node en verde; Registry + Front + CENTRAL en Docker | IA, revisión pendiente | Salida de `python -m unittest` y `npm test`; PR en GitHub |
+| 30/11/2026 | rama `test/r2-seguridad` | Local (macOS, Python 3.14, Node.js) | SEC-01…SEC-13 (automáticos), SEC-12 con `--historial` (60 commits) | 305 pruebas Python y `npm test` en verde; 0 posibles secretos | IA, revisión pendiente | Salida de `python -m unittest`, `npm test` y `scripts/buscar_secretos.py --historial` |
+| 03/12/2026 | `47f98d3` | Local (macOS, Python 3.14, Node.js 26) y Docker Compose (CENTRAL, Kafka, Registry, Front) | SEC-02, SEC-03, SEC-07, SEC-08, SEC-12, SEC-13 (manuales M1–M5) | Los cinco pasan: solo TLS 1.3 en la red, 3 `AUTH_KO`/`HANDSHAKE_TLS` con otra CA, Kafka solo con `cifrado`, inyecciones rechazadas, 0 secretos, HTML mostrado como texto | IA, revisión pendiente | [`evidencias/seguridad/`](evidencias/seguridad/README.md) |

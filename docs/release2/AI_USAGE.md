@@ -405,6 +405,47 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-11-30 · Issue #25 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «Vale pues vamos a seguir con la 25».
+
+**Resultado:**
+
+- Revisión de los casos SEC-01…SEC-13 del plan de pruebas frente a las
+  pruebas existentes; la tabla de cobertura queda en `TEST_PLAN.md` §4.1.
+- Hueco corregido: WM_Registry no auditaba los handshakes TLS fallidos (SEC-02
+  pide el evento en el servidor). Ahora los registra como `AUTH_KO` con motivo
+  `HANDSHAKE_TLS` y la IP, como CENTRAL.
+- Pruebas nuevas: auditoría del handshake en Registry y CENTRAL (SEC-01,
+  SEC-02), cinco credenciales erróneas (SEC-04), `INICIAR_RIEGO` inyectado en
+  claro, con otra clave o manipulado no abre la válvula (SEC-08, SEC-09), byte
+  modificado en CENTRAL (SEC-09) y búsqueda de secretos (SEC-12).
+- `scripts/buscar_secretos.py`: ficheros prohibidos y patrones de secretos en
+  los ficheros versionados y, con `--historial`, en todo el historial (0
+  hallazgos en 60 commits).
+- Procedimientos manuales M1–M5 (tcpdump, CA distinta, Kafka, historial, HTML
+  en el Front) con la evidencia que hay que capturar.
+
+**Revisión humana:** pendiente.
+
+### 2026-12-03 · Issue #25 (evidencias manuales) · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «No puedes hacer tu las capturas?».
+
+**Resultado:**
+
+- Ejecución de los procedimientos M1–M5 con la parte cloud en Docker Compose
+  y la estación WS-07 (Monitor y Engine) en local. Los cinco pasan.
+- M1: `tcpdump` desde un contenedor en la red de CENTRAL y del Registry (en
+  macOS hace falta `sudo` para capturar); `tshark` y búsqueda de textos
+  sensibles en los bytes (0 apariciones).
+- M5: captura del Front con Chrome sin interfaz y comprobación por DevTools
+  (sin `<img>` ni `alert`).
+- Evidencias, sin credenciales ni rutas locales, en
+  `docs/release2/evidencias/seguridad/` (índice en su `README.md`).
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

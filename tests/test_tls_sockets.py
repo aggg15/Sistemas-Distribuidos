@@ -162,12 +162,31 @@ class PruebasTlsSockets(unittest.TestCase):
         with self.assertRaises(ConexionCerrada):
             resultado.result(timeout=5)
 
+    def auditoria(self, cuantos=1):
+        """Filas de auditoría de la BD, esperando a que el hilo de la conexión escriba."""
+        for _ in range(40):
+            with closing(sqlite3.connect(self.ruta_bd)) as bd:
+                filas = bd.execute("SELECT accion, resultado, ip, detalle FROM auditoria").fetchall()
+            if len(filas) >= cuantos:
+                break
+            threading.Event().wait(0.05)
+        return filas
+
     def test_monitor_con_otra_ca_no_se_conecta(self):
+        """SEC-02: handshake fallido, error claro en el Monitor y auditado en CENTRAL."""
         otra = generar_en(self.carpeta / "otra", ["127.0.0.1"])
-        codigo = ejecutar("127.0.0.1", self.central.puerto, "WS-01", "Parque", self.parada,
-                          timeout=1, reintento=0.1, contexto_tls=contexto_tls_cliente(otra["ca"]))
+        with self.assertLogs("WM_WS_M", "ERROR") as avisos:
+            codigo = ejecutar("127.0.0.1", self.central.puerto, "WS-01", "Parque", self.parada,
+                              timeout=1, reintento=0.1,
+                              contexto_tls=contexto_tls_cliente(otra["ca"]))
         self.assertEqual(codigo, 1, "un certificado no fiable no se reintenta")
+        self.assertIn("certificado", "\n".join(avisos.output).lower())
         self.assertFalse(self.conectada())
+        filas = self.auditoria()
+        self.assertEqual(len(filas), 1)
+        accion, resultado, ip, detalle = filas[0]
+        self.assertEqual((accion, resultado, ip), ("AUTH_KO", "KO", "127.0.0.1"))
+        self.assertEqual(json.loads(detalle)["motivo"], "HANDSHAKE_TLS")
 
     def test_certificado_para_otra_ip_es_rechazado(self):
         # El Monitor cree hablar con 192.0.2.1 pero llega a esta CENTRAL, cuyo
@@ -196,12 +215,7 @@ class PruebasTlsSockets(unittest.TestCase):
                 canal.peticion("REGISTRO#WS-01#Parque")
         self.assertFalse(self.conectada())
         # El hilo de la conexión audita el fallo en cuanto vence el handshake.
-        for _ in range(40):
-            with closing(sqlite3.connect(self.ruta_bd)) as bd:
-                filas = bd.execute("SELECT accion, resultado, ip, detalle FROM auditoria").fetchall()
-            if filas:
-                break
-            threading.Event().wait(0.05)
+        filas = self.auditoria()
         self.assertEqual(len(filas), 1)
         accion, resultado, ip, detalle = filas[0]
         self.assertEqual((accion, resultado, ip), ("AUTH_KO", "KO", "127.0.0.1"))

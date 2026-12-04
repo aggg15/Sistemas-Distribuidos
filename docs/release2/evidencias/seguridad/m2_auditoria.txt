@@ -1,0 +1,44 @@
+$ docker compose exec central python scripts/gestionar_bd.py auditoria --accion AUTH_KO --desde 2026-12-03
+[
+  {
+    "id": 17,
+    "fecha": "2026-12-03T12:19:30+01:00",
+    "origen_tipo": "WS",
+    "origen_id": null,
+    "ip": "172.19.0.1",
+    "accion": "AUTH_KO",
+    "resultado": "KO",
+    "detalle": {
+      "motivo": "HANDSHAKE_TLS",
+      "error": "[SSL: TLSV1_ALERT_UNKNOWN_CA] tlsv1 alert unknown ca (_ssl.c:1010)"
+    }
+  },
+  {
+    "id": 16,
+    "fecha": "2026-12-03T12:19:22+01:00",
+    "origen_tipo": "WS",
+    "origen_id": null,
+    "ip": "172.19.0.1",
+    "accion": "AUTH_KO",
+    "resultado": "KO",
+    "detalle": {
+      "motivo": "HANDSHAKE_TLS",
+      "servicio": "WM_Registry",
+      "error": "ERR_SSL_TLSV1_ALERT_UNKNOWN_CA"
+    }
+  },
+  {
+    "id": 15,
+    "fecha": "2026-12-03T12:19:18+01:00",
+    "origen_tipo": "WS",
+    "origen_id": null,
+    "ip": "172.19.0.1",
+    "accion": "AUTH_KO",
+    "resultado": "KO",
+    "detalle": {
+      "motivo": "HANDSHAKE_TLS",
+      "servicio": "WM_Registry",
+      "error": "ERR_SSL_TLSV1_ALERT_UNKNOWN_CA"
+    }
+  }
+]

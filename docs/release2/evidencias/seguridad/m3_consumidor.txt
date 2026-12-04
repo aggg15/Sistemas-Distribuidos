@@ -1,0 +1,17 @@
+$ kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic wm.ordenes --from-beginning
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_DoqlAGMcAj8EaaoayQQtCk5ENgz_JFEp3rjK6FNt6Ip96Lx-Iyw-XfeoJYToGSeD4DOll4o1QhYXx3E0zcRemmcEA01xw8mpeLgdxUr8AJLnCE_pzInLeuORfRyi0zyE4K-nBd-8569jlRTjtl_dz4wV2z87XNnAN9HfMGCll4dOGRtaF_1uC1BKvQw-czo732IgxnpxLAhRVl1OQqyuS6g=="}
+Processed a total of 1 messages
+
+$ kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic wm.eventos_ws --from-beginning
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_DLm2Ye4_PsmmRJ7GRdQXGmdCvVQJe8wIUJwGl1uilZc_kjs06PhQoPH9K3SPFHdUCuiJOb_Xjhrs4qcCiJttbeSO12VCu-irI_Kof-AX2Mdv_7TAch_YigntWXXSVE1G6S_2Vl3OQ6QQUy5XqD5m58sPvcDdWSwBCW_vSXYFOQ9AdA8O2Zu7w8rB-EWWasNSO"}
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_ELPT-UOlsnd3txFwu3oHhiai72lE1A7wncMbdlsIpIXBkIjv3WuPdFp9obnS2d0v5uKuOaWOOazx8WPnr2sSQ24McHasxl2WGSWuWiotLIXEjD37LW6r1v3QA3XJj5aQaw8bWA7k-JXXLRO325sjOu2xAL9GfTOjk5k2e7libZX7Lie6hjQrdhooknx7xsstrKHZYteJSVisua114xHJOjTDqsHg2Nx6pB-tJXIzp4JI="}
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_Fce4HxLcKuIljhh9zlVm8THc1fFwhq3ZhlKPKmWpP3_8Kb2dNy6GD_YY9DFIcOujTF4fFxpLLISy3vQIPcKctr4pp3IBNfUb1wNIc_h0EOigPw-HN8lE7KKpAL4AvSFMoOwhs1MEGQy5xCJhihiboAQp2j36s-FxVDkeitR44mWHaCYCt-HlQrVjz4UTnrmV0agiPikvtu4gbUh7RwXNKfdTL5xtkA1oK8Q781BykKjU="}
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_GDMJYdEPWsK8Tc8jSvIvuqBdAvjo8OnW3-OXLx8vgSrtaFIJqErhLmzyh4eYHqY27n7i8kgNYrjdf_M1YtDNc1apKXgvKktRyTihO-3TIa2RfPgXARwYRK_3fhEL4DLEP0lbzMbme20d7QRPjpauiZazTEB7n89lCz_VQMTedS1jY8cFBLH8wgUSmgOckgRQy_AJI7dIqq_v6aRkh2IFSxPkhUw5E6MupzXY27YldPB0="}
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_HMzWth0bW2kxc6NbH5Sw7NCoJBg3bKkZobiyWrpSW-ilYwweYHPUzligpjRztPJnPQPYMdgeGrnvBVMT0AXR7OmhpLNnuklwpoytQ4g_tBEPxtvXvZz33SuG0SVnTjQKaglLf6URzVVvQJDUqYRznTOTWPbU4fWe2oOZyXTvnZzvFlHZW-Cv9904yrbuh5GL4jkS-YgfeTSEpEjaXNWohZ6EFsWoNWCDXms3JHLuXeEE="}
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_IodzgmD03rcW5RUmWoNZ4rncVLcIp9Ac5u-fGmzZQiKKxi2I0T0PJZ2BL4-nrw-BofPxYBxJSxVTE51oBGEIB-m8Qz13oo3IXPl0QzTDvtTX0psFO-xC1Jhx-mWb3Jik3TXDkGOdogr2JlgOpoTk2mKvER-u7tJGAF3zhnZJedGQS2uMmveZ6tT5gyyEIiLydYrDMaLS_oWgRc4gbFzvcY5Y8AIXvGiSBMzVyVVuwqhg="}
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_JT1MLxMiOm8ULmbdigfPBuhKP8g02a6O4hz4aLA-S5ExbCwECnDndZ6kHhZqlor6l29wugWUFslP-24BXYZTWD3SAzU5NuMJict8yhDGXbEtN3Pi5mb8ynWmcilqi1hCSeP8ZbrMK06o6VT5QpReymFekEyNnBp-IyO-30hJYzn3DLKbZ58qrEOBMPVL9FY4w1JKxTlvUIoc1o5M-yA9o_apHejWGWnmfMA5_Xcjy9Zw="}
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_KH0TX0TwDFhfNfBszmc4Xr9Qvqo8xgtSW5uJZEATctYgqS7e1eYNHlEZy0uirR3wYLtXkHALHcxG4yJTAQxfVK8se1TSDXrE_-m5aiFcZ2jUVqUqSwo42YZHkEqwG3MF1-dl6tFCvRfw1wHZshPvtlx8SsU7_F1lNuWA-87W15UY9RzXGWW0UIiu-MJVtn__e4FDeKv3QHSmOg0OIXf4YA2f9AhJCsglHUxHY3eX85ZU="}
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_LxQgyHXTy3Z84wsjdJdaUUGG5KPcnY-oF6u4k3dc1P4xEq1xCQj1KwynUZoLVoUqXvctFNUEaaZnRAehotrWq0am55_DLN01ifYKsV0Icw-U3k2Y9KaOFZmW09t_M9DDbFprJ9RCf5AAGd2JZGVgoADt6W76HMhoPlBv1FE5wW5TuC1m2gM-q_jNAoZT3ZMTKOvtUJVWUf8laH7a43FGCIttMahK1OuWTAqUdA0Id2JM="}
+{"ws_id": "WS-07", "cifrado": "gAAAAABrEU_L8qxOXuWzXTEF5vCgxf07-gkPYhr0nmxLG1J9WBgrmC61R5nXwao-9UOvpZkEM4AGMlV03opQX5Mm4SMxzCGwY8UNb98f7LcohKd-pvWgk6YoXIDsZnslcOChSEnhS8IBFkQwJviKG5Y7iqeoX19Ts_AkEv9yIIewOKxWtqKf3tQkf-vW64-PFsCuhagDrGb89m2SU4hVELhG6u4ZGPwLmE54psCPFqnnbSQAcq1qD1R2h0mdNEgTQLh0cl8hKyVe"}
+Processed a total of 10 messages
+

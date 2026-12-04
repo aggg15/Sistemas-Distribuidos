@@ -1,0 +1,36 @@
+$ WM_CA_CERT=otra/ca.pem python WM_WS/WM_WS_M.py 127.0.0.1 9999 WS-08 "Huerto Sur"
+12:19:18  TLS con WM_Central (CA otra/ca.pem)
+12:19:18  WM_Registry en https://127.0.0.1:8443
+
+--- WM_WS_M | WS-08 ---
+1. Alta en WM_Registry
+2. Baja en WM_Registry
+3. Autenticarse de nuevo en WM_Central
+4. Ver estado
+0. Salir
+Opción: 12:19:18  AVISO: Sin credencial de WM_Registry: da de alta la estación (opción 1 del menú)
+WM_Registry no responde ([SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1130))
+
+--- WM_WS_M | WS-08 ---
+1. Alta en WM_Registry
+2. Baja en WM_Registry
+3. Autenticarse de nuevo en WM_Central
+4. Ver estado
+0. Salir
+Opción: 12:19:21  Monitor detenido
+(código de salida: 0)
+
+$ curl --cacert otra/ca.pem https://127.0.0.1:8443/registry/v1/estaciones
+curl: (60) SSL certificate problem: unable to get local issuer certificate
+More details here: https://curl.se/docs/sslcerts.html
+
+curl failed to verify the legitimacy of the server and therefore could not
+establish a secure connection to it. To learn more about this situation and
+how to fix it, please visit the web page mentioned above.
+(código de salida: 60)
+
+$ WM_CA_CERT=otra/ca.pem python WM_WS/WM_WS_M.py 127.0.0.1 9999 WS-07 "Huerto Norte"   # estación ya dada de alta
+12:19:30  TLS con WM_Central (CA otra/ca.pem)
+12:19:30  WM_Registry en https://127.0.0.1:8443
+12:19:30  Conectando con WM_Central en 127.0.0.1:9999
+12:19:30  ERROR: El certificado de WM_Central no es de confianza: unable to get local issuer certificate. Comprueba que certs/ca.pem es la CA del servidor y que el certificado incluye la IP 127.0.0.1

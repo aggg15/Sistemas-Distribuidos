@@ -1,0 +1,8 @@
+{
+  "url": "http://localhost:8000/",
+  "textoVisible": "<img src=x onerror=alert(1)>",
+  "htmlDeLaCelda": "&lt;img src=x onerror=alert(1)&gt;",
+  "hijosElemento": 0,
+  "imgEnLaPagina": 0,
+  "dialogosAlert": []
+}

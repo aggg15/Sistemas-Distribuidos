@@ -1,6 +1,8 @@
 """Cifrado de los mensajes de Kafka entre CENTRAL y las WS y revocación de
 claves (Issues #9 y #10, ARCHITECTURE.md §3.4)."""
 
+import base64
+from collections import namedtuple
 import json
 import tempfile
 import unittest
@@ -17,6 +19,15 @@ try:
     HAY_CRYPTOGRAPHY = True
 except ImportError:
     HAY_CRYPTOGRAPHY = False
+
+RegistroKafka = namedtuple("RegistroKafka", "topic value")
+
+
+def con_un_byte_cambiado(token, posicion):
+    """El mismo token Fernet con un byte alterado (como lo modificaría un atacante)."""
+    datos = bytearray(base64.urlsafe_b64decode(token))
+    datos[posicion % len(datos)] ^= 0x01
+    return base64.urlsafe_b64encode(bytes(datos)).decode()
 
 
 @unittest.skipUnless(HAY_CRYPTOGRAPHY, "Hace falta cryptography (requirements.txt)")
@@ -114,6 +125,19 @@ class PruebasCifradoCentral(unittest.TestCase):
         self.assertNotEqual(nueva, vieja)
         self.assertEqual(self.central.registro.estado()["WS-01"]["estado"], "DISPONIBLE")
 
+    def test_un_byte_modificado_se_rechaza_y_se_audita(self):
+        """SEC-09 en CENTRAL: cualquier byte cambiado invalida el sobre."""
+        evento = {"tipo": "RIEGO_FINALIZADO", "ws_id": "WS-01", "riego_id": 1}
+        token = cifrar(self.clave, evento)
+        longitud = len(base64.urlsafe_b64decode(token))
+        with self.assertLogs("WM_Central", "ERROR"):
+            for posicion in (0, 9, 25, longitud // 2, longitud - 1):
+                with self.subTest(posicion=posicion):
+                    sobre = {"ws_id": "WS-01", "cifrado": con_un_byte_cambiado(token, posicion)}
+                    self.assertIsNone(self.central.abrir_sobre(sobre, TOPIC_EVENTOS_WS))
+        self.assertEqual(len(self.central.bd.listar_auditoria(accion="MENSAJE_RECHAZADO")), 1,
+                         "se audita al empezar el problema, no cada mensaje")
+
     def test_el_panel_solo_revoca_una_estacion_concreta(self):
         self.assertEqual(validar_orden({"accion": "REVOCAR", "ws_id": "WS-01"}, ["WS-01"]),
                          ("REVOCAR", "WS-01", None))
@@ -169,6 +193,29 @@ class PruebasCifradoEngine(unittest.TestCase):
         with self.assertLogs("WM_WS_E", "INFO") as avisos:
             self.engine.abrir_sobre(self.orden())
         self.assertIn("restablecida", avisos.output[0])
+
+    def test_un_iniciar_riego_inyectado_en_kafka_no_abre_la_valvula(self):
+        """SEC-08: un INICIAR_RIEGO en claro o con otra clave en wm.ordenes se ignora."""
+        orden = {"tipo": "INICIAR_RIEGO", "ws_id": "WS-01", "riego_id": 66, "duracion_s": 30}
+        token = cifrar(self.clave, orden)
+        inyectados = [
+            orden,                                                            # en claro
+            {"ws_id": "WS-01", "cifrado": cifrar(generar_clave(), orden)},    # otra clave
+            {"ws_id": "WS-01", "cifrado": con_un_byte_cambiado(token, 30)},   # SEC-09
+            {"ws_id": "WS-01", "cifrado": "no-es-un-token"},
+        ]
+        with self.assertLogs("WM_WS_E", "ERROR"):
+            for valor in inyectados:
+                with self.subTest(valor=valor):
+                    self.engine._recibir(RegistroKafka(TOPIC_ORDENES, valor))
+                    self.assertIsNone(self.estacion.riego)
+        self.assertEqual([v for _, v in self.enviados if "cifrado" not in v], [],
+                         "nada sale en claro")
+        # Control: la misma orden bien cifrada sí se ejecuta.
+        with self.assertLogs("WM_WS_E", "INFO"):
+            self.engine._recibir(RegistroKafka(TOPIC_ORDENES, {"ws_id": "WS-01",
+                                                               "cifrado": token}))
+        self.assertIsNotNone(self.estacion.riego)
 
     def test_clave_erronea_simulada_desde_el_menu(self):
         with self.assertLogs("WM_WS_E", "WARNING"):
