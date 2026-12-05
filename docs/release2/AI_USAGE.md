@@ -523,6 +523,26 @@ estos y no fernet», con el PDF del temario de seguridad de la asignatura
 
 **Revisión humana:** pendiente.
 
+### 2026-12-05 · Issue #31 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, sigue» (documentación técnica de la Release 2).
+
+**Resultado:**
+
+- `docs/release2/API.md`: referencia final de API_Central (consultas,
+  operaciones con `WM_API_TOKEN`, rutas de WM_W y rutas de la Release 1),
+  WM_Registry y Front, sacada del código (`api_central.py`, `app.js` de cada
+  servicio): rutas, cuerpos, respuestas, códigos de error y ejemplos con curl.
+- `README.md` reescrito para la Release 2: qué hace cada parte, estructura con
+  los módulos nuevos, requisitos (Python, Node.js, Docker), puesta en marcha
+  (cloud, PCs del laboratorio y módulo a módulo), pruebas de Python y de Node
+  y un índice único de la documentación de las dos releases.
+- Comprobado que todos los enlaces locales del README y de las guías nuevas
+  apuntan a ficheros que existen.
+- Queda la revisión cruzada de la documentación por los dos integrantes.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)
