@@ -543,6 +543,29 @@ estos y no fernet», con el PDF del temario de seguridad de la asignatura
 
 **Revisión humana:** pendiente.
 
+### 2026-12-05 · Prueba con contenedores del #27 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está instalado, prueba el docker compose» (tras instalar
+Docker Desktop; antes hubo que activar la plataforma de máquina virtual y el
+hipervisor de Windows, que hizo el integrante como administrador).
+
+**Resultado** (Docker 29.10.1, certificado de prueba para `localhost`, sin `.env`):
+
+- `docker compose up -d --build` construye las tres imágenes y levanta
+  CENTRAL, Kafka, WM_Registry y Front; ninguno se reinicia.
+  `scripts/comprobar_aws.py localhost`: los cinco puertos `[OK]` (TLS 1.3).
+- Escenario de punta a punta contra los contenedores con un Monitor y un
+  Engine reales en el PC: alta en el Registry por HTTPS, autenticación TLS en
+  CENTRAL, clave entregada al Engine, riego de 10 s ordenado desde el panel,
+  visto en API_Central y a través del Front, y cerrado en la BD (TIEMPO,
+  2,31 L). En Kafka, `wm.ordenes` lleva `{"ws_id", "cifrado": "AQAAAAB…"}`
+  (token AES-256-GCM, nada en claro). La auditoría recoge toda la secuencia.
+- Observación para el #30: en Docker Desktop (Windows) la IP auditada es la
+  de la puerta de enlace de Docker (172.18.0.1); en la instancia de AWS
+  (Linux) debe verse la IP real del cliente.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)
