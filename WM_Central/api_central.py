@@ -476,12 +476,33 @@ class ApiCentral:
                             for e in self._estaciones() if e["alerta_clima"]["activa"]]}
 
     def guardar_clima(self, peticion, ws_id):
+        """Lectura de WM_W, o {"ciudad", "error"} si OpenWeather no le da datos.
+
+        Con error se conserva la última lectura buena (para el Front) y se avisa
+        en CENTRAL solo al empezar el problema y al resolverse, con el texto de la
+        guía de corrección («Imposible acceder al clima. Conexión con OpenWeather
+        no disponible»).
+        """
         self._exigir_wm_w(peticion)
         lectura = self._lectura(peticion.cuerpo)
+        error = peticion.cuerpo.get("error")
+        if error is not None and (not isinstance(error, str) or not 0 < len(error) <= MAX_TEXTO):
+            raise ErrorApi(400, f"error debe ser un texto de 1 a {MAX_TEXTO} caracteres")
         self._existe(ws_id)
         lectura["recibida"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._lock_clima:
+            anterior = self._clima.get(ws_id) or {}
+            if error is not None:
+                lectura = {**{k: v for k, v in anterior.items() if k != "error"},
+                           **lectura, "error": error}
             self._clima[ws_id] = lectura
+        fallaba = bool(anterior.get("error"))
+        if error is not None and not fallaba:
+            LOG.warning("Imposible acceder al clima de %s. Conexión con OpenWeather no disponible (%s)",
+                        ws_id, error, extra={"color": "rojo"})
+        elif error is None and fallaba:
+            LOG.info("Clima de %s disponible de nuevo: OpenWeather responde", ws_id,
+                     extra={"color": "verde"})
         return {"ws_id": ws_id, **lectura}
 
     def clima(self, _peticion):

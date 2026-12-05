@@ -69,7 +69,7 @@ class Localizaciones:
             self._ciudades, self._firma, self._error = {}, None, None
             return
         try:
-            buenas, malas = validar(json.loads(self.ruta.read_text(encoding="utf-8")))
+            buenas, malas = validar(json.loads(self.ruta.read_text(encoding="utf-8-sig")))
         except (OSError, ValueError) as error:
             # Puede estar a medio guardar o tener un error de sintaxis: se
             # siguen usando las ciudades anteriores y se avisa una sola vez.

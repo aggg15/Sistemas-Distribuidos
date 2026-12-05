@@ -590,6 +590,32 @@ hipervisor de Windows, que hizo el integrante como administrador).
 
 **Revisión humana:** pendiente.
 
+### 2026-12-05 · Revisión contra la guía de corrección de la Release 2 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, sigue» (preparación de la demostración, #34). Antes
+de escribir el guion se contrastó el código con
+`Practica_SD_WaterManagement_2026_2027_Release2_GuiaCorreccion.pdf`.
+
+**Resultado** (huecos encontrados y corregidos):
+
+- «WS X no disponible. WS fuera de servicio.»: el texto de la denegación pasa a
+  ser `WS-04 no disponible. WS fuera de servicio (Alerta climática | bloqueo
+  manual | clave revocada).` (CENTRAL, Front y FO).
+- «Imposible acceder al clima. Conexión con OpenWeather no disponible.»: WM_W
+  comunica a API_Central la falta de datos (`PUT /clima/{ws_id}` con `error`);
+  CENTRAL lo avisa una vez y otra al recuperarse; el Front lo muestra en la
+  tabla del clima y en sus mensajes. Prueba nueva en `tests/test_api_central.py`.
+- «Todos ellos con Docker»: `scripts/wm_w.bat|.sh` ejecutan WM_W en el contenedor
+  del proyecto con `data/` montada (secretos y ciudades editables en caliente);
+  Python solo si no hay Docker. Probado con la imagen local.
+- Esa prueba destapó que un `localizaciones.json`, `wm_w.token` u
+  `openweather.key` guardado con BOM (Bloc de notas, PowerShell) no se leía bien:
+  WM_W los lee ahora con `utf-8-sig`. Dos pruebas nuevas.
+- Pendiente de decidir con el equipo: la carpeta `prompts/` que pide la guía en
+  la estructura del repositorio.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

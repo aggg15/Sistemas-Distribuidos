@@ -229,6 +229,28 @@ class PruebasApiCentral(BaseApiCentral):
                 self.assertEqual(self.wm_w(metodo, ruta, cuerpo)[0], esperado)
         self.assertEqual(self.ordenes("PARADA_CLIMA"), [])
 
+    def test_sin_datos_de_openweather_se_avisa_en_central(self):
+        # Mensaje de la guía de corrección, visible en CENTRAL y en el Front.
+        self.wm_w("PUT", "/api/v1/clima/WS-01", {"ciudad": "Oslo,NO", "temperatura_c": -3.0,
+                                                  "condicion": "Snow"})
+        fallo = {"ciudad": "Oslo,NO", "error": "OpenWeather respondió 503"}
+        with self.assertLogs("WM_Central", "WARNING") as avisos:
+            for _ in range(2):  # WM_W lo repite en cada ciclo
+                self.assertEqual(self.wm_w("PUT", "/api/v1/clima/WS-01", fallo)[0], 200)
+        self.assertEqual(len(avisos.records), 1, "se avisa al empezar, no en cada ciclo")
+        self.assertIn("Imposible acceder al clima de WS-01. Conexión con OpenWeather no disponible",
+                      avisos.output[0])
+        lectura = self.get("/api/v1/clima")["clima"][0]
+        self.assertEqual((lectura["temperatura_c"], lectura["error"]),
+                         (-3.0, "OpenWeather respondió 503"), "se conserva la última lectura buena")
+        with self.assertLogs("WM_Central", "INFO") as avisos:
+            self.wm_w("PUT", "/api/v1/clima/WS-01", {"ciudad": "Oslo,NO", "temperatura_c": -2.0,
+                                                      "condicion": "Snow"})
+        self.assertIn("disponible de nuevo", avisos.output[0])
+        self.assertNotIn("error", self.get("/api/v1/clima")["clima"][0])
+        self.assertEqual(self.wm_w("PUT", "/api/v1/clima/WS-01",
+                                   {"ciudad": "Oslo,NO", "error": "x" * 101})[0], 400)
+
     def test_lecturas_de_clima(self):
         lectura = {"ciudad": "Alicante", "temperatura_c": 18.4, "condicion": "Clouds"}
         codigo, guardada = self.wm_w("PUT", "/api/v1/clima/WS-01", lectura)

@@ -136,6 +136,15 @@ class PruebasUtilidades(unittest.TestCase):
             with self.subTest(datos=datos), self.assertRaises(RespuestaNoValida):
                 leer_respuesta(datos, "X")
 
+    def test_api_key_en_un_fichero_con_bom(self):
+        # Guardado con el Bloc de notas: el BOM no debe acabar pegado a la key.
+        with tempfile.TemporaryDirectory() as carpeta:
+            fichero = os.path.join(carpeta, "openweather.key")
+            with open(fichero, "wb") as salida:
+                salida.write(b"\xef\xbb\xbf" + API_KEY.encode() + b"\r\n")
+            with mock.patch.dict(os.environ, {"OPENWEATHER_API_KEY": ""}):
+                self.assertEqual(cargar_api_key(fichero), API_KEY)
+
     def test_api_key_de_variable_o_de_fichero(self):
         with tempfile.TemporaryDirectory() as carpeta:
             fichero = os.path.join(carpeta, "openweather.key")

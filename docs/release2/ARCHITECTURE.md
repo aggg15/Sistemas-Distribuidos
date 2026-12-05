@@ -346,7 +346,10 @@ WM_W, implementado en [#19](https://github.com/aggg15/Sistemas-Distribuidos/issu
   que quedara de otra ejecución. Quitar la ciudad a una estación cancela su
   alerta.
 - **Fallos:** si OpenWeather no da datos de una ciudad (429, caída…) se
-  mantiene el último estado y no se cancela nada; si API_Central no responde,
+  mantiene el último estado y no se cancela nada, y WM_W lo comunica con
+  `PUT /clima/{ws_id}` `{"ciudad", "error"}`: CENTRAL y el Front muestran
+  «Imposible acceder al clima de WS-04. Conexión con OpenWeather no
+  disponible» (una vez, y otro mensaje al volver); si API_Central no responde,
   se reintenta en el siguiente ciclo. Cada fallo se avisa una vez y otra al
   resolverse. Con más de 60 consultas por minuto (más de 4 ciudades cada 4 s)
   se avisa de que se supera el plan gratuito.

@@ -95,7 +95,7 @@ curl -X POST -H "Authorization: Bearer $WM_API_TOKEN" -H "Content-Type: applicat
 |---|---|---|
 | `PUT /alertas/{ws_id}` | `{"motivo": "HELADA", "ciudad": "Oslo,NO", "temperatura_c": -4.2, "condicion": "Snow"}` (`motivo` obligatorio) | 200 con la estación |
 | `DELETE /alertas/{ws_id}` | — | 204, haya o no alerta |
-| `PUT /clima/{ws_id}` | `{"ciudad", "temperatura_c", "condicion"}` (todos opcionales) | 200 con la lectura y `recibida` |
+| `PUT /clima/{ws_id}` | `{"ciudad", "temperatura_c", "condicion"}` (todos opcionales), o `{"ciudad", "error"}` si OpenWeather no da datos | 200 con la lectura y `recibida`. Con `error` se conserva la última lectura buena y CENTRAL avisa una vez: «Imposible acceder al clima de WS-04. Conexión con OpenWeather no disponible» |
 
 Idempotentes: repetir el `PUT` de una alerta activa solo actualiza el detalle
 (no reenvía la orden al Engine ni vuelve a auditar). Textos de 1 a 100

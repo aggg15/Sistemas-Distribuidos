@@ -40,6 +40,11 @@ CERT_TLS = str(RAIZ / "certs" / "servidor.pem")
 CLAVE_TLS = str(RAIZ / "certs" / "servidor.key")
 
 
+# Cómo se explica cada motivo de FUERA_SERVICIO al operario y en los mensajes.
+MOTIVOS_FUERA_SERVICIO = {"CLIMA": "Alerta climática", "BLOQUEO": "bloqueo manual",
+                          "CLAVE_REVOCADA": "clave revocada"}
+
+
 @dataclass
 class Estacion:
     ubicacion: str
@@ -222,10 +227,13 @@ class RegistroConexiones:
             if estacion.riego is not None:
                 return "La estación ya tiene un riego en curso"
             estado = estacion.estado()
+            if estado == "FUERA_SERVICIO":
+                # Texto de la guía de corrección: «WS X no disponible. WS fuera de servicio.»
+                motivo = MOTIVOS_FUERA_SERVICIO.get(estacion.motivo_fuera_servicio(), "")
+                return f"{ws_id} no disponible. WS fuera de servicio" + (
+                    f" ({motivo})." if motivo else ".")
             if estado != "DISPONIBLE":
-                if estado == "FUERA_SERVICIO" and estacion.motivo_fuera_servicio() == "CLIMA":
-                    return "Alerta climática: la estación no admite riegos"
-                return f"La estación no está disponible ({estado})"
+                return f"{ws_id} no disponible ({estado})."
             estacion.riego = riego
             return None
 

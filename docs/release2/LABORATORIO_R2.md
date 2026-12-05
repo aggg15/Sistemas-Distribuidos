@@ -24,7 +24,9 @@ Cada script abre una ventana por programa. En Windows,
    - Sin Docker, con **Python 3.12** del PC: hace falta una vez
      `python -m pip install --user -r requirements.txt` (kafka-python y
      cryptography).
-   - **WM_W** siempre corre con Python y solo usa la biblioteca estándar.
+   - **WM_W** también corre en Docker (con la carpeta `data/` del PC montada,
+     para los secretos y las ciudades); sin Docker, con Python y solo la
+     biblioteca estándar.
 3. **CA del proyecto** (obligatoria en el PC2; en el PC1 solo para comprobar):
    en la terminal de la instancia de AWS, `cat certs/ca.pem`; copiar todo el
    texto (de `-----BEGIN CERTIFICATE-----` a `-----END CERTIFICATE-----`
