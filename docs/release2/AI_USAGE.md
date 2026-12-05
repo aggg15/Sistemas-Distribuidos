@@ -446,6 +446,31 @@ cifrado de Kafka y la revocación de claves).
 
 **Revisión humana:** pendiente.
 
+### 2026-12-05 · Cambio de Fernet a AES-256-GCM (#2, #9) · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «antes de tocar nada, el algoritmo que usamos tiene que ser uno de
+estos y no fernet», con el PDF del temario de seguridad de la asignatura
+(SD_Security), que da como algoritmos simétricos DES, 3DES, AES, ChaCha20 y RC4.
+
+**Resultado:**
+
+- `common/seguridad.py`: `generar_clave`, `cifrar` y `descifrar` pasan de
+  Fernet a AES-256-GCM (`AESGCM` de `cryptography`) con la misma interfaz.
+  Token `versión | instante | nonce | cifrado + etiqueta` en base64 URL, con
+  versión e instante autenticados como datos asociados; nonce aleatorio de
+  96 bits por mensaje. Las claves ya guardadas (32 bytes en base64) siguen
+  valiendo.
+- Pruebas nuevas en `tests/test_seguridad.py`: formato AES-256-GCM, cabecera
+  autenticada, instante en el futuro, claves antiguas; la de contenido no JSON
+  se rehace para que falle por el contenido y no por el formato.
+- ARCHITECTURE.md (decisión D1 reescrita con la restricción del temario y la
+  comparación de DES, 3DES, AES, ChaCha20 y RC4), DEPENDENCIES, TEST_PLAN e
+  IMPLEMENTATION_PLAN actualizados.
+- Pendiente: la evidencia M3 (`m3_consumidor.txt/.png`) muestra tokens Fernet
+  (`gAAAA…`): hay que repetir la captura con la versión nueva.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

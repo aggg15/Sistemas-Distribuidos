@@ -25,7 +25,7 @@ Se añaden WM_Registry (REST sobre HTTPS, Node.js + Express), API_Central (REST,
 en Python, en el proceso de CENTRAL), Front (web independiente, Node.js +
 Express, de solo consulta), WM_W (OpenWeather cada 4 s) y tres capas
 de seguridad: TLS en el registro y en la autenticación por sockets, cifrado
-Fernet con clave única por WS en todos los mensajes CENTRAL ↔ WS, y auditoría
+AES-256-GCM con clave única por WS en todos los mensajes CENTRAL ↔ WS, y auditoría
 estructurada. Despliegue en tres ubicaciones: cloud, PC1 (FO + WM_W) y PC2 (WS).
 
 ## 3. Componentes y comunicaciones

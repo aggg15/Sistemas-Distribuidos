@@ -25,7 +25,7 @@ que necesitan Kafka real se omiten (como en R1) si no está disponible.
 | Tarea | Fichero previsto | Casos mínimos |
 |---|---|---|
 | [#1](https://github.com/aggg15/Sistemas-Distribuidos/issues/1) | `tests/test_base_datos_r2.py` | Migración desde esquema R1; alta, baja, re-alta; claves; alerta |
-| [#2](https://github.com/aggg15/Sistemas-Distribuidos/issues/2) | `tests/test_seguridad.py` | Hash/verificación; Fernet ida y vuelta; manipulación; clave errónea; TTL; handshake TLS |
+| [#2](https://github.com/aggg15/Sistemas-Distribuidos/issues/2) | `tests/test_seguridad.py` | Hash/verificación; AES-256-GCM ida y vuelta; cabecera autenticada; manipulación; clave errónea; TTL; handshake TLS |
 | [#3](https://github.com/aggg15/Sistemas-Distribuidos/issues/3) | `WM_Registry/test/*.test.js` (`npm test`) y `tests/test_registry.py` | PUT/GET/DELETE/POST; 400/401/404/409/413; altas simultáneas; auditoría; hash verificable desde Python y viceversa; HTTPS real con la CA del proyecto, otra CA y HTTP plano rechazados; espera a que CENTRAL cree la BD. Manual: colección de Postman |
 | [#4](https://github.com/aggg15/Sistemas-Distribuidos/issues/4), [#8](https://github.com/aggg15/Sistemas-Distribuidos/issues/8) | `tests/test_monitor.py` | Cliente Registry; fichero de credencial; AUTENTICAR; CLAVE/REVOCADA al Engine |
 | [#6](https://github.com/aggg15/Sistemas-Distribuidos/issues/6), [#7](https://github.com/aggg15/Sistemas-Distribuidos/issues/7) | `tests/test_comunicaciones.py` | Canal sobre TLS; motivos de KO; claves distintas por WS |

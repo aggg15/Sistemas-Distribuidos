@@ -121,7 +121,7 @@ Ruta crítica: [#2](https://github.com/aggg15/Sistemas-Distribuidos/issues/2) �
 
 | Módulo | Depende de | Para |
 |---|---|---|
-| `common/seguridad.py` (nuevo) | `cryptography`, `ssl`, `hashlib`, `secrets` | Credenciales, cifrado Fernet, contextos TLS |
+| `common/seguridad.py` (nuevo) | `cryptography`, `ssl`, `hashlib`, `secrets` | Credenciales, cifrado AES-256-GCM, contextos TLS |
 | `common/auditoria.py` (nuevo) | `common/base_datos.py` | Eventos estructurados |
 | `common/base_datos.py` | `sqlite3` | Esquema ampliado y migración |
 | WM_Registry (Node.js) | `express`, `node:sqlite`, `node:https`, esquema de `common/base_datos.py`, certificados de `common/certificados.py` | Alta, consulta, baja y autenticación por HTTPS |
@@ -138,7 +138,7 @@ Ruta crítica: [#2](https://github.com/aggg15/Sistemas-Distribuidos/issues/2) �
 | Dependencia | Estado | Justificación | Tarea |
 |---|---|---|---|
 | `kafka-python==3.0.11` | Existente | Cliente Kafka de R1 | — |
-| `cryptography==50.0.2` | Nueva | La biblioteca estándar no incluye cifrado simétrico (Fernet/AES); también genera la CA y los certificados (`scripts/generar_certificados.py`), sin `openssl` | [#2](https://github.com/aggg15/Sistemas-Distribuidos/issues/2) |
+| `cryptography==50.0.2` | Nueva | La biblioteca estándar no incluye cifrado simétrico (AES); también genera la CA y los certificados (`scripts/generar_certificados.py`), sin `openssl` | [#2](https://github.com/aggg15/Sistemas-Distribuidos/issues/2) |
 | apache/kafka 3.9.1 (Docker) | Existente | Broker | — |
 | OpenWeather Current weather data | Servicio externo nuevo | Exigido por el PDF (p. 5–8); API key gratuita | [#19](https://github.com/aggg15/Sistemas-Distribuidos/issues/19) |
 | AWS Labs (EC2) | Existente | Despliegue cloud (p. 9) | [#28](https://github.com/aggg15/Sistemas-Distribuidos/issues/28) |

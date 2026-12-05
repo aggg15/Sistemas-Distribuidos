@@ -24,7 +24,7 @@ RegistroKafka = namedtuple("RegistroKafka", "topic value")
 
 
 def con_un_byte_cambiado(token, posicion):
-    """El mismo token Fernet con un byte alterado (como lo modificaría un atacante)."""
+    """El mismo token AES-GCM con un byte alterado (como lo modificaría un atacante)."""
     datos = bytearray(base64.urlsafe_b64decode(token))
     datos[posicion % len(datos)] ^= 0x01
     return base64.urlsafe_b64encode(bytes(datos)).decode()

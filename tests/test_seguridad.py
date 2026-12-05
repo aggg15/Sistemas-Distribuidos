@@ -1,5 +1,6 @@
-"""Credenciales, cifrado Fernet, certificados y TLS de Release 2 (#2)."""
+"""Credenciales, cifrado AES-256-GCM, certificados y TLS de Release 2 (#2)."""
 
+import json
 from pathlib import Path
 import socket
 import ssl
@@ -110,13 +111,58 @@ class PruebasCifrado(unittest.TestCase):
         with self.assertRaises(TypeError):
             cifrar(self.clave, ["no", "es", "dict"])
 
+    def token_a_mano(self, contenido, instante=None, version=seguridad.VERSION_TOKEN):
+        """Token AES-256-GCM bien formado con un contenido o cabecera arbitrarios."""
+        import base64
+        import os
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        cabecera = version.to_bytes(1, "big") + int(instante or time.time()).to_bytes(8, "big")
+        nonce = os.urandom(seguridad.BYTES_NONCE)
+        cifrado = AESGCM(base64.urlsafe_b64decode(self.clave)).encrypt(nonce, contenido, cabecera)
+        return base64.urlsafe_b64encode(cabecera + nonce + cifrado).decode()
+
     def test_contenido_que_no_es_objeto_json(self):
-        from cryptography.fernet import Fernet
-        fernet = Fernet(self.clave)
         for contenido in (b"[1, 2]", b"no json", b"\xff\xfe"):
-            token = fernet.encrypt(contenido).decode()
-            with self.subTest(contenido=contenido), self.assertRaises(MensajeNoValido):
+            token = self.token_a_mano(contenido)
+            with self.subTest(contenido=contenido), self.assertRaises(MensajeNoValido) as error:
                 descifrar(self.clave, token)
+            self.assertIn("JSON", str(error.exception), "se descifra y falla por el contenido")
+
+    def test_es_aes_256_gcm(self):
+        import base64
+        self.assertEqual(len(base64.urlsafe_b64decode(self.clave)), 32, "clave de 256 bits")
+        token = base64.urlsafe_b64decode(cifrar(self.clave, self.MENSAJE))
+        # versión(1) + instante(8) + nonce(12) + mensaje + etiqueta GCM(16)
+        self.assertEqual(token[0], seguridad.VERSION_TOKEN)
+        self.assertEqual(len(token), 1 + 8 + 12 + len(json.dumps(
+            self.MENSAJE, ensure_ascii=False, separators=(",", ":")).encode()) + 16)
+        # Un token hecho con AESGCM de cryptography se descifra: es AES-GCM estándar.
+        self.assertEqual(descifrar(self.clave, self.token_a_mano(b'{"a":1}')), {"a": 1})
+
+    def test_la_cabecera_esta_autenticada(self):
+        """El instante va en claro, pero cambiarlo (para saltarse el ttl) se detecta."""
+        import base64
+        token = bytearray(base64.urlsafe_b64decode(cifrar(self.clave, self.MENSAJE)))
+        token[8] ^= 0x01  # último byte del instante
+        with self.assertRaises(MensajeNoValido):
+            descifrar(self.clave, base64.urlsafe_b64encode(bytes(token)).decode())
+        with self.assertRaises(MensajeNoValido):
+            descifrar(self.clave, self.token_a_mano(b'{"a":1}', version=2))
+
+    def test_instante_en_el_futuro(self):
+        lejano = self.token_a_mano(b'{"a":1}', instante=time.time() + 3600)
+        with self.assertRaises(MensajeNoValido):
+            descifrar(self.clave, lejano, ttl=60)
+        cercano = self.token_a_mano(b'{"a":1}', instante=time.time() + 30)
+        self.assertEqual(descifrar(self.clave, cercano, ttl=60), {"a": 1},
+                         "se toleran relojes algo adelantados")
+
+    def test_las_claves_ya_guardadas_siguen_valiendo(self):
+        # Las claves emitidas antes de pasar a AES-GCM eran 32 bytes en base64:
+        # sirven igual como claves AES-256, sin migrar la BD.
+        from cryptography.fernet import Fernet
+        guardada = Fernet.generate_key().decode()  # como las que hay en la BD
+        self.assertEqual(descifrar(guardada, cifrar(guardada, self.MENSAJE)), self.MENSAJE)
 
 
 @unittest.skipIf(generar_en is None, "Instala requirements.txt (cryptography)")
