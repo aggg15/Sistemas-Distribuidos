@@ -1,7 +1,7 @@
 """Primitivas de seguridad de Release 2 (docs/release2/ARCHITECTURE.md §4, D1–D3).
 
 - Credenciales de WM_Registry: aleatorias, guardadas solo como hash PBKDF2.
-- Cifrado simétrico de mensajes: Fernet (AES-128-CBC + HMAC-SHA256), una clave por WS.
+- Cifrado simétrico de mensajes: AES-256-GCM (cifrado autenticado), una clave por WS.
 - Contextos TLS para HTTPS del Registry y los sockets CENTRAL ↔ Monitor.
 
 Las credenciales y el hash solo usan la biblioteca estándar. El cifrado necesita
@@ -15,6 +15,7 @@ import hmac
 import json
 import secrets
 import ssl
+import time
 
 ITERACIONES_PBKDF2 = 200_000
 BYTES_SAL = 16
@@ -22,7 +23,8 @@ ALGORITMO_HASH = "pbkdf2_sha256"
 
 
 class MensajeNoValido(Exception):
-    """Token manipulado, cifrado con otra clave, caducado o con contenido no válido."""
+    """Token manipulado, cifrado con otra clave, caducado, clave mal formada o
+    contenido no válido."""
 
 
 # --- Credenciales -----------------------------------------------------------
@@ -65,43 +67,89 @@ def verificar_credencial(credencial, almacenado):
         return False
 
 
-# --- Cifrado simétrico de mensajes (Fernet) ---------------------------------
+# --- Cifrado simétrico de mensajes (AES-256-GCM) ----------------------------
+#
+# AES es el estándar de cifrado simétrico (temario: DES, 3DES y AES son los
+# algoritmos de bloque; DES es inseguro y 3DES lento). Se usa en modo GCM, que
+# además de cifrar autentica: un mensaje alterado o cifrado con otra clave se
+# detecta y se rechaza (integridad), sin necesitar un HMAC aparte.
+#
+# Token (texto base64 URL):  versión(1) | instante(8) | nonce(12) | cifrado + etiqueta(16)
+#   - versión e instante no van cifrados, pero sí autenticados (datos asociados):
+#     nadie puede cambiar el instante para saltarse el ttl.
+#   - nonce: 96 bits aleatorios nuevos en cada mensaje (tamaño recomendado para GCM).
 
-def _fernet(clave):
-    from cryptography.fernet import Fernet  # dependencia de requirements.txt
+VERSION_TOKEN = 1
+BYTES_CLAVE = 32           # AES-256
+BYTES_NONCE = 12
+BYTES_ETIQUETA = 16
+DESFASE_RELOJ_S = 60       # margen para relojes algo adelantados
+
+
+def _aes(clave):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # requirements.txt
     try:
-        return Fernet(clave)
-    except (ValueError, TypeError) as error:
-        raise MensajeNoValido("Clave de cifrado no válida") from error
+        bruta = _desde_b64(clave) if isinstance(clave, str) else None
+    except (ValueError, TypeError):
+        bruta = None
+    if bruta is None or len(bruta) != BYTES_CLAVE:
+        raise MensajeNoValido("Clave de cifrado no válida (se esperan 32 bytes en base64)")
+    return AESGCM(bruta)
+
+
+def _b64_con_relleno(datos):
+    # Con «=» final: es lo que espera base64.urlsafe_b64decode (y el formato de
+    # las claves que ya hay guardadas en la BD).
+    return base64.urlsafe_b64encode(datos).decode("ascii")
 
 
 def generar_clave():
-    """Clave Fernet nueva (32 bytes en base64 URL, como texto)."""
-    from cryptography.fernet import Fernet
-    return Fernet.generate_key().decode("ascii")
+    """Clave AES-256 nueva: 32 bytes aleatorios en base64 URL (texto de 44 caracteres)."""
+    return _b64_con_relleno(secrets.token_bytes(BYTES_CLAVE))
 
 
-def cifrar(clave, mensaje):
-    """Cifra un diccionario JSON. Devuelve el token como texto."""
+def _cabecera(instante):
+    return VERSION_TOKEN.to_bytes(1, "big") + int(instante).to_bytes(8, "big")
+
+
+def cifrar(clave, mensaje, ahora=None):
+    """Cifra un diccionario JSON con AES-256-GCM. Devuelve el token como texto."""
     if not isinstance(mensaje, dict):
         raise TypeError("Solo se cifran mensajes JSON (diccionarios)")
     datos = json.dumps(mensaje, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return _fernet(clave).encrypt(datos).decode("ascii")
+    cabecera = _cabecera(time.time() if ahora is None else ahora)
+    nonce = secrets.token_bytes(BYTES_NONCE)
+    return _b64_con_relleno(cabecera + nonce + _aes(clave).encrypt(nonce, datos, cabecera))
 
 
-def descifrar(clave, token, ttl=None):
+def descifrar(clave, token, ttl=None, ahora=None):
     """Descifra y valida un token. ttl: segundos máximos de antigüedad (None = sin límite).
 
     Cualquier fallo (clave errónea, manipulación, caducidad, JSON inválido o
     que no sea un objeto) lanza MensajeNoValido y nunca devuelve datos parciales.
     """
-    from cryptography.fernet import InvalidToken
+    from cryptography.exceptions import InvalidTag
     if not isinstance(token, str) or not token:
         raise MensajeNoValido("Token vacío o no textual")
+    aes = _aes(clave)
     try:
-        datos = _fernet(clave).decrypt(token.encode("ascii"), ttl=ttl)
-    except (InvalidToken, UnicodeEncodeError) as error:
-        raise MensajeNoValido("Token no válido, manipulado, caducado o de otra clave") from error
+        bruto = _desde_b64(token)
+    except (ValueError, TypeError) as error:
+        raise MensajeNoValido("Token no válido") from error
+    inicio_cifrado = 9 + BYTES_NONCE
+    if len(bruto) < inicio_cifrado + BYTES_ETIQUETA or bruto[0] != VERSION_TOKEN:
+        raise MensajeNoValido("Token no válido")
+    cabecera, nonce = bruto[:9], bruto[9:inicio_cifrado]
+    try:
+        # La etiqueta de GCM cubre el cifrado y la cabecera: si algo cambió, falla.
+        datos = aes.decrypt(nonce, bruto[inicio_cifrado:], cabecera)
+    except InvalidTag as error:
+        raise MensajeNoValido("Token no válido, manipulado o de otra clave") from error
+    if ttl is not None:
+        instante = int.from_bytes(cabecera[1:], "big")
+        ahora = time.time() if ahora is None else ahora
+        if ahora - instante > ttl or instante - ahora > DESFASE_RELOJ_S:
+            raise MensajeNoValido("Token caducado")
     try:
         mensaje = json.loads(datos.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as error:

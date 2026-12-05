@@ -479,7 +479,7 @@ class CentralTCP:
         """Devuelve True solo si Kafka confirma la entrega.
 
         Las órdenes para una estación con clave viajan cifradas (ARCHITECTURE.md
-        §3.4): {"ws_id", "cifrado": token Fernet con el mensaje de Release 1}.
+        §3.4): {"ws_id", "cifrado": token AES-256-GCM con el mensaje de Release 1}.
         """
         if self.productor is None:
             LOG.warning("Kafka no disponible: no se ha enviado %s", mensaje.get("tipo"))

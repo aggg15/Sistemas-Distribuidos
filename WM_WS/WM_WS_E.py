@@ -42,7 +42,7 @@ CAUDAL_MAX_LPM = 20.0
 
 
 def clave_valida(clave):
-    """True si es una clave Fernet: se prueba a cifrar un mensaje vacío."""
+    """True si es una clave AES-256 válida: se prueba a cifrar un mensaje vacío."""
     try:
         cifrar(clave, {})
         return True

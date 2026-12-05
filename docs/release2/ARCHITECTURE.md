@@ -73,7 +73,7 @@ flowchart LR
     M -- "REST sobre HTTPS (alta/baja)" --> REG
     M -- "sockets TLS (autenticación, estado)" --> CEN
     M -- "socket local (ID, CLAVE, CHECK)" --- E
-    E -- "Kafka cifrado (Fernet)" --- K
+    E -- "Kafka cifrado (AES-256-GCM)" --- K
     FO -- "Kafka (en claro, p. 5)" --- K
     CEN --- K
 ```
@@ -92,9 +92,9 @@ sequenceDiagram
     M->>C: TLS · ENQ/ACK · AUTENTICAR#WS-04#credencial
     C-->>M: OK#WS-04#clave (única por WS)
     M->>E: ID#WS-04 · CLAVE#clave
-    E->>K: {ws_id, cifrado: Fernet(SOLICITUD)}
+    E->>K: {ws_id, cifrado: AES-GCM(SOLICITUD)}
     K->>C: descifra con la clave de WS-04
-    C->>K: {ws_id, cifrado: Fernet(INICIAR_RIEGO)}
+    C->>K: {ws_id, cifrado: AES-GCM(INICIAR_RIEGO)}
     K->>E: descifra y abre la válvula
 ```
 
@@ -165,7 +165,7 @@ Implementado en [#7](https://github.com/aggg15/Sistemas-Distribuidos/issues/7):
   `--caducidad-credencial` horas (`WM_CADUCIDAD_CREDENCIAL_H`, 24 por defecto),
   contadas desde `fecha_alta`. Para renovarla: baja y alta en el Registry.
 - **Clave única por WS y estable.** La primera autenticación genera la clave
-  Fernet y la guarda en `clave_cifrado`; las siguientes (reconexiones del
+  AES-256 y la guarda en `clave_cifrado`; las siguientes (reconexiones del
   Monitor, reinicios de CENTRAL) devuelven la misma, para que el Engine pueda
   seguir descifrando. Solo cambia tras una revocación o una baja.
 - **Auditoría:** `AUTH_OK`, `AUTH_KO` (con el motivo) y `CLAVE_EMITIDA`, con la
@@ -187,7 +187,7 @@ Implementado en [#7](https://github.com/aggg15/Sistemas-Distribuidos/issues/7):
 ### 3.4 Mensajes Kafka cifrados — [#9](https://github.com/aggg15/Sistemas-Distribuidos/issues/9)
 
 ```json
-{"ws_id": "WS-04", "cifrado": "gAAAAABn...token Fernet..."}
+{"ws_id": "WS-04", "cifrado": "AQAAAABn...token AES-256-GCM..."}
 ```
 
 Dentro del token va el mensaje JSON de Release 1 sin cambios. Se cifran
@@ -364,7 +364,7 @@ Columnas nuevas de `estaciones` (añadidas con `ALTER TABLE` si faltan):
 | `estado_registro` | TEXT `ALTA`/`BAJA`, por defecto `ALTA` | Baja lógica (no se borra: `riegos` referencia la estación) |
 | `credencial_hash` | TEXT NULL | `pbkdf2_sha256$iter$sal$hash`; NULL en filas de R1 hasta pasar por el Registry |
 | `fecha_alta`, `fecha_baja` | TEXT NULL | ISO 8601 UTC |
-| `clave_cifrado` | TEXT NULL | Clave Fernet vigente; NULL = sin clave o revocada |
+| `clave_cifrado` | TEXT NULL | Clave AES-256 vigente (base64); NULL = sin clave o revocada |
 | `clave_emitida` | TEXT NULL | Fecha de emisión (se muestra en el Front, la clave nunca) |
 | `alerta_clima` | INTEGER 0/1 | Suspensión por clima, persistente |
 | `alerta_detalle` | TEXT NULL | JSON con motivo, ciudad y temperatura |
@@ -430,21 +430,43 @@ impacto sobre Release 1, riesgos de seguridad y complejidad. Las marcadas
 
 ### D1. Algoritmo de cifrado simétrico de mensajes — [#2](https://github.com/aggg15/Sistemas-Distribuidos/issues/2), [#9](https://github.com/aggg15/Sistemas-Distribuidos/issues/9)
 
-| Alternativa | Ventajas | Inconvenientes |
-|---|---|---|
-| **Fernet** (`cryptography`): AES-128-CBC + HMAC-SHA256, IV aleatorio, marca de tiempo | Cifrado autenticado (detecta manipulación), API mínima difícil de usar mal, token en base64 apto para JSON, TTL para limitar repeticiones | AES-128 (suficiente); tokens algo más grandes; depende de `cryptography` |
-| AES-256-GCM (`cryptography`) | Autenticado, permite AAD (atar el mensaje a `ws_id`/topic) | Gestión manual de nonces (reutilizar uno rompe la seguridad); más código propio |
-| ChaCha20-Poly1305 | Rápido sin AES por hardware | Mismos inconvenientes que GCM; menos conocido para explicar |
-| AES-CBC sin MAC o XOR «casero» | Sin dependencias complejas | No protege la integridad: un MITM puede modificar órdenes. Descartado |
+**Restricción (revisada el 05/12/2026):** el algoritmo debe ser uno de los
+del temario de seguridad de la asignatura (SD_Security, «Criptografía
+simétrica»): **DES, 3DES, AES** (cifradores de bloque) o **ChaCha20, RC4**
+(de flujo). La primera versión usaba Fernet, que internamente es AES-128-CBC
++ HMAC-SHA256 pero es un formato propio de la biblioteca y no uno de esos
+algoritmos: se sustituye por AES en modo GCM.
 
-**Recomendación: Fernet.** Cumple «cifrado simétrico elegible y justificado»
-(p. 4) con autenticación del mensaje, que es lo que de verdad frena un MITM, y
-con la menor superficie de error. Inconveniente asumido: añadir `cryptography`
-a `requirements.txt` (la biblioteca estándar de Python no incluye AES).
-Impacto en R1: ninguno en los formatos internos (el mensaje de R1 viaja dentro
-del sobre). Riesgo: la clave de cada WS se guarda en SQLite para poder
-descifrar; mitigación opcional con clave maestra por variable de entorno.
-Complejidad: media.
+| Alternativa del temario | Ventajas | Inconvenientes |
+|---|---|---|
+| **AES-256-GCM** (`cryptography`, `AESGCM`) | El estándar actual (el temario lo recomienda); clave de 256 bits; GCM es cifrado **autenticado**: detecta manipulación y clave errónea sin HMAC aparte; permite autenticar datos en claro (la cabecera del token) | Hay que generar un nonce nuevo por mensaje (reutilizarlo con la misma clave rompe GCM) |
+| ChaCha20 (con Poly1305) | Rápido sin AES por hardware; también autenticado | Menos conocido para explicarlo; sin ventaja real aquí |
+| 3DES | Del temario | Lento y obsoleto (el propio temario lo dice); bloque de 64 bits |
+| DES | — | Inseguro: clave de 56 bits. Descartado |
+| RC4 | Muy rápido | Roto (sesgos en el flujo de clave); sin integridad. Descartado |
+
+**Decisión: AES-256-GCM** (`common/seguridad.py`). Cumple «cifrado simétrico
+elegible y justificado» (p. 4) y, con GCM, también la integridad, que es lo
+que de verdad frena un MITM que quiera modificar órdenes.
+
+- **Token** (base64 URL): `versión(1) | instante(8) | nonce(12) | cifrado + etiqueta(16)`.
+  La versión y el instante van en claro pero autenticados como *datos
+  asociados*: cambiar el instante para saltarse el `ttl` se detecta.
+- **Nonce:** 96 bits aleatorios nuevos en cada mensaje (`secrets`). Con el
+  volumen de la práctica, la probabilidad de repetir uno es despreciable
+  (el NIST fija el límite en 2³² mensajes por clave con nonces aleatorios).
+- **Clave:** 32 bytes aleatorios (AES-256) en base64 URL, una por WS. Las
+  claves guardadas antes del cambio también eran 32 bytes en base64: siguen
+  siendo válidas, sin migrar la BD.
+- Misma interfaz que antes (`generar_clave`, `cifrar`, `descifrar(ttl)` y
+  `MensajeNoValido`): CENTRAL, el Engine y el protocolo no cambian; solo el
+  contenido del campo `"cifrado"` del sobre.
+
+Inconveniente asumido: añadir `cryptography` a `requirements.txt` (la
+biblioteca estándar de Python no incluye AES). Impacto en R1: ninguno en los
+formatos internos (el mensaje de R1 viaja dentro del sobre). Riesgo: la clave
+de cada WS se guarda en SQLite para poder descifrar; mitigación opcional con
+clave maestra por variable de entorno. Complejidad: media.
 
 ### D2. Intercambio seguro de la clave simétrica — [#6](https://github.com/aggg15/Sistemas-Distribuidos/issues/6), [#7](https://github.com/aggg15/Sistemas-Distribuidos/issues/7)
 

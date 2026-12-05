@@ -74,7 +74,7 @@ class PruebasAuditoria(unittest.TestCase):
         self.assertEqual(leer_jsonl(self.jsonl)[0]["detalle"], esperado)
 
     def test_ningun_secreto_llega_a_la_auditoria(self):
-        secretos = ["credencial-super-secreta", "clave-fernet-secreta", "token-secreto",
+        secretos = ["credencial-super-secreta", "clave-aes-secreta", "token-secreto",
                     "hash-secreto", "api-key-secreta"]
         self.auditoria.registrar(
             "AUTH_KO", "KO", "WS", "WS-04", motivo="CREDENCIAL_INVALIDA",
