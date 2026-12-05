@@ -566,6 +566,30 @@ hipervisor de Windows, que hizo el integrante como administrador).
 
 **Revisión humana:** pendiente.
 
+### 2026-12-05 · Issue #26 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, sigue con el #26».
+
+**Resultado:**
+
+- `tests/test_e2e.py`: escenarios INT-01…INT-12 y REG-02…REG-07 con los
+  componentes reales (CENTRAL con TLS, Kafka, Registry y Front en Docker;
+  estaciones, operarios y WM_W en el PC; OpenWeather simulado). Cada escenario
+  usa sus propias estaciones. Se omite sin `WM_E2E=1`.
+- `scripts/pruebas_e2e.py`: levanta una pila aparte (`-p wm-e2e`) con la BD
+  vacía y tokens aleatorios, espera a `comprobar_aws.py`, ejecuta las pruebas
+  y borra la pila.
+- **Fallo real encontrado (REG-05):** al pararse CENTRAL de forma ordenada
+  (`docker stop`, reinicio, actualización en AWS) se cerraban las sesiones de
+  los Monitores como si hubieran caído y se cortaban los riegos en curso con
+  `DESCONEXION`, en contra de DISENO.md §10. Corregido: `SesionMonitor` recibe
+  el aviso de parada de CENTRAL y en ese caso no corta el riego (lo recupera al
+  volver). Prueba unitaria nueva en `tests/test_riegos.py`.
+- Resultado final: 324 pruebas unitarias OK y E2E 14 de 14 en 117 s
+  (registrado en TEST_PLAN §7).
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

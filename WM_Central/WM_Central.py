@@ -338,10 +338,13 @@ def credencial_caducada(fecha_alta, caducidad_s, ahora=None):
 
 class SesionMonitor:
     def __init__(self, registro, gestor=None, ip=None, exigir_autenticacion=False,
-                 caducidad_s=None, auditoria=None):
+                 caducidad_s=None, auditoria=None, central_parando=None):
         self.registro = registro
         self.gestor = gestor
         self.ip = ip
+        # Event que CENTRAL activa al apagarse: entonces la sesión se cierra por
+        # ella, no porque el Monitor haya caído (ver cerrar()).
+        self.central_parando = central_parando
         # Release 2: solo AUTENTICAR con la credencial del Registry. Sin ello
         # (pruebas y --sin-seguridad) se admite también el REGISTRO de Release 1.
         self.exigir_autenticacion = exigir_autenticacion
@@ -437,6 +440,11 @@ class SesionMonitor:
             self.registro.desconectar(self.ws_id, self)
             LOG.info("Monitor desconectado: %s", self.ws_id, extra={"color": "amarillo"})
             self._auditar("WS_DESCONECTADA", "OK", self.ws_id)
+            if self.central_parando is not None and self.central_parando.is_set():
+                # Es CENTRAL la que se apaga (docker stop, actualización en AWS):
+                # la estación termina su riego por su cuenta y, al volver, CENTRAL
+                # lo recupera de la BD (DISENO.md §10). No se corta.
+                return
             self._interrumpir_riego("DESCONEXION")
 
 
@@ -651,7 +659,7 @@ class CentralTCP:
         sesion = SesionMonitor(self.registro, self.gestor, ip=str(direccion[0]),
                                exigir_autenticacion=self.exigir_autenticacion,
                                caducidad_s=self.caducidad_credencial_s,
-                               auditoria=self.auditoria)
+                               auditoria=self.auditoria, central_parando=self.parada)
         canal = Canal(conexion, timeout=self.timeout)
         with conexion:
             try:

@@ -15,7 +15,7 @@ from common.protocolo import Canal
 from common.topics import (TOPIC_ESTADO_RED, TOPIC_EVENTOS_WS, TOPIC_NOTIFICACIONES,
                            TOPIC_ORDENES)
 from gestor_riegos import GestorRiegos
-from WM_Central import CentralTCP, RegistroConexiones
+from WM_Central import CentralTCP, RegistroConexiones, SesionMonitor
 
 try:
     from WM_WS_E import EstacionSimulada
@@ -372,6 +372,37 @@ class PruebasAveriaDesdeElMonitor(unittest.TestCase):
 
         canal.cerrar()
         hilo.join(timeout=2)
+
+
+class PruebasCentralQueSeApaga(unittest.TestCase):
+    """Si la sesión se cierra porque CENTRAL se apaga (docker stop, actualización
+    en AWS), el riego en curso no se corta: la estación lo termina y CENTRAL lo
+    recupera al volver (DISENO.md §10). Lo destapó el escenario REG-05 (#26)."""
+
+    def test_solo_la_caida_del_monitor_corta_el_riego(self):
+        temporal = tempfile.TemporaryDirectory()
+        self.addCleanup(temporal.cleanup)
+        central = CentralTCP(timeout=1, ruta_bd=f"{temporal.name}/wm.db")
+        central.bd.registrar_estacion("WS-01", "Parque")
+        cortes = []
+
+        class GestorQueApunta:
+            def interrumpir(self, ws_id, motivo):
+                cortes.append((ws_id, motivo))
+
+        for apagandose, esperado in ((False, [("WS-01", "DESCONEXION")]), (True, [])):
+            with self.subTest(central_apagandose=apagandose):
+                cortes.clear()
+                parando = threading.Event()
+                sesion = SesionMonitor(central.registro, GestorQueApunta(),
+                                       central_parando=parando)
+                self.assertEqual(sesion.procesar("REGISTRO#WS-01#Parque"), "OK#WS-01")
+                if apagandose:
+                    parando.set()
+                sesion.cerrar()
+                time.sleep(0.2)  # el corte se hace en otro hilo
+                self.assertEqual(cortes, esperado)
+                self.assertEqual(central.registro.estado()["WS-01"]["estado"], "DESCONECTADA")
 
 
 if __name__ == "__main__":
