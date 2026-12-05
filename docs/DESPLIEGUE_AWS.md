@@ -1,5 +1,10 @@
 # Despliegue en AWS (CI/CD)
 
+> **Release 2:** esta guía sigue valiendo para crear y preparar la instancia.
+> Los servicios nuevos (WM_Registry y Front), los puertos 8443 y 8000, los
+> certificados TLS, los tokens y la Elastic IP están en
+> [`docs/release2/DESPLIEGUE_R2.md`](release2/DESPLIEGUE_R2.md).
+
 Flujo que pide la asignatura: **VS Code → GitHub → AWS**. Sigue el tutorial
 "Introducción a AWS-Labs en configuración CI/CD" con una diferencia, explicada
 en el apartado 1.

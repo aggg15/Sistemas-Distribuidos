@@ -471,6 +471,30 @@ estos y no fernet», con el PDF del temario de seguridad de la asignatura
 
 **Revisión humana:** pendiente.
 
+### 2026-12-05 · Issue #28 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #28».
+
+**Resultado:**
+
+- `deploy/arrancar_aws.sh`: crea el `.env` a partir de `.env.example` si no
+  existe, genera al azar `WM_W_TOKEN` y `WM_API_TOKEN` si están vacíos (sin
+  mostrarlos) y deja el fichero con permisos 600. Probado en una carpeta
+  temporal: la segunda ejecución no cambia nada.
+- `scripts/comprobar_aws.py`: desde un PC del laboratorio comprueba Kafka
+  (TCP), CENTRAL (handshake TLS con la CA del proyecto), API_Central, el
+  Registry (HTTPS con la CA) y el Front, solo con consultas. Probado contra
+  CENTRAL, Registry y Front reales en local (Kafka KO a propósito) y con una
+  CA ajena (rechaza los certificados).
+- `docs/release2/DESPLIEGUE_R2.md`: guía de la Release 2 (servicios y puertos,
+  `t3.medium`, reglas 8443 y 8000, Elastic IP y por qué, secretos y a dónde
+  copiarlos, comprobación, mantenimiento, paso desde la Release 1 y problemas
+  habituales). Aviso en la guía de la Release 1.
+- Los pasos en la consola de AWS (reglas, Elastic IP, ejecutar el script) los
+  hace el equipo: no se pueden probar desde aquí.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)
