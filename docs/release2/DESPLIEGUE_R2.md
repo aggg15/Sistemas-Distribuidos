@@ -151,7 +151,8 @@ Todo responde.
 
 El script solo consulta (no da de alta nada ni envía mensajes del protocolo).
 Cada `[KO]` indica qué revisar. Después, el Front en el navegador:
-`http://IP_AWS:8000`.
+`http://IP_AWS:8000`. Para arrancar los módulos de los dos PCs del
+laboratorio, ver [`LABORATORIO_R2.md`](LABORATORIO_R2.md).
 
 ## 9. Mantenimiento
 

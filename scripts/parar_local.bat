@@ -1,12 +1,15 @@
 @echo off
-rem Cierra las ventanas que abrieron scripts\probar_local.bat o
-rem scripts\probar_aws.bat y los programas que corren dentro de ellas.
+rem Cierra las ventanas que abrieron scripts\probar_local.bat,
+rem scripts\probar_aws.bat, scripts\pc1_oficina.bat o scripts\pc2_estaciones.bat
+rem y los programas que corren dentro de ellas.
 rem
 rem   scripts\parar_local.bat           todo menos Kafka
 rem   scripts\parar_local.bat kafka     también Kafka
 
-rem "WM Engine" cubre las ventanas de scripts\engine.bat ("WM Engine 9100"...).
-for %%v in ("WM Central" "WM WS-04 Monitor" "WM WS-04 Engine" "WM WS-05 Monitor" "WM WS-05 Engine" "WM WS-07 Monitor" "WM WS-07 Engine" "WM WS-11 Monitor" "WM WS-11 Engine" "WM Engine" "WM FO1" "WM FO2") do (
+rem Por prefijo del título: "WM WS-" cubre cualquier estación (Monitor y Engine
+rem de probar_*.bat), "WM Engine" las de engine.bat ("WM Engine 9100"...), "WM FO"
+rem cualquier operario y "WM_W" la oficina meteorológica.
+for %%v in ("WM Central" "WM WS-" "WM Engine" "WM FO" "WM_W") do (
     taskkill /fi "WINDOWTITLE eq %%~v*" /t /f >nul 2>&1
 )
 

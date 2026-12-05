@@ -495,6 +495,34 @@ estos y no fernet», con el PDF del temario de seguridad de la asignatura
 
 **Revisión humana:** pendiente.
 
+### 2026-12-05 · Issue #29 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «sigue» (continuar con los scripts de los PCs del laboratorio).
+
+**Resultado:**
+
+- `scripts/pc2_estaciones.bat|.sh IP_AWS [FICHERO]`: comprueba la parte cloud
+  (`comprobar_aws.py`) y abre el Monitor y el Engine de cada estación de
+  `scripts/estaciones_caso_base.txt` (las mismas que da de alta `central.sh`),
+  con los Engines en 9100, 9101...
+- `scripts/pc1_oficina.bat|.sh IP_AWS [N]`: abre N operarios y WM_W y avisa si
+  faltan el token de WM_W o la API key de OpenWeather.
+- `scripts/ventanas.sh`: abre ventanas en los terminales habituales de Linux o
+  muestra el comando si no hay ninguno. `parar_local.bat` cierra por prefijo
+  (cualquier estación, operario y WM_W).
+- Los scripts de cada módulo (`monitor`, `engine`, `operario`, `wm_w`) ya
+  servían para la Release 2: el Monitor toma el Registry de `https://IP:8443`
+  y la CA de `certs/ca.pem`.
+- `docs/release2/LABORATORIO_R2.md`: preparación de cada PC, secretos de
+  WM_W, alta de las estaciones, ciudades para la demostración, orden de
+  arranque y problemas habituales.
+- Comprobado: sintaxis de los `.sh`, el bucle del `.bat` con una copia que
+  escribe los comandos en lugar de abrir ventanas (4 estaciones, ubicaciones
+  con espacios, puertos 9100–9103) y el aviso sin terminal gráfico. El
+  arranque real en dos PCs del laboratorio queda para el #30.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)
