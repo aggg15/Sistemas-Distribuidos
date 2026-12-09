@@ -151,7 +151,10 @@ function pintarClima(estaciones, lecturas) {
     const lectura = porEstacion.get(e.ws_id) || {};
     return [celda(e.ws_id), celda(lectura.ciudad || e.alerta_clima?.detalle?.ciudad || "—"),
       celda(numero(lectura.temperatura_c, 1), "num"), celda(lectura.condicion || "—"),
-      celda(lectura.recibida ? new Date(lectura.recibida).toLocaleTimeString("es-ES") : "—"),
+      // Sin datos de OpenWeather: WM_W lo comunica a API_Central con el error.
+      lectura.error
+        ? celda(etiqueta({ texto: "Sin datos (OpenWeather)", clase: "no" }))
+        : celda(lectura.recibida ? new Date(lectura.recibida).toLocaleTimeString("es-ES") : "—"),
       celda(etiqueta(textoAlerta(e.alerta_clima)))];
   });
   const alertas = estaciones.filter((e) => e.alerta_clima?.activa).length;

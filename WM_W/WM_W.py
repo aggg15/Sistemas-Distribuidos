@@ -207,6 +207,12 @@ class OficinaClima:
                 self._avisar_fallo(("ow", ciudad), f"Sin datos de {ciudad}: {error}")
                 for ws_id in estaciones:
                     self._anotar(ws_id, ciudad, None, error=str(error))
+                    # CENTRAL y el Front también deben saberlo («Imposible acceder al clima»).
+                    try:
+                        self.api.enviar_clima(ws_id, {"ciudad": ciudad, "error": str(error)[:100]})
+                    except ApiCentralNoResponde as fallo:
+                        self._avisar_fallo(("api", ws_id),
+                                           f"No se pudo informar a CENTRAL ({ws_id}): {fallo}")
                 continue
             self._resuelto(("ow", ciudad), f"OpenWeather vuelve a dar datos de {ciudad}")
             motivo = motivo_alerta(lectura)
@@ -386,7 +392,7 @@ def leer_secreto(variable, fichero):
     valor = os.getenv(variable, "").strip()
     if not valor and fichero:
         try:
-            valor = Path(fichero).read_text(encoding="utf-8").strip()
+            valor = Path(fichero).read_text(encoding="utf-8-sig").strip()
         except OSError:
             valor = ""
     return valor or None

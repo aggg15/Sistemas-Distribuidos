@@ -16,11 +16,32 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if [ -f .env ]; then
-    set -a
-    . ./.env
-    set +a
+# .env (secretos de esta máquina, nunca en Git): la primera vez se crea a partir
+# de .env.example, y los tokens que estén vacíos se generan al azar (256 bits).
+# Sus valores no se muestran: se consultan con  grep TOKEN .env
+if [ ! -f .env ]; then
+    cp .env.example .env
+    echo "Creado .env a partir de .env.example"
 fi
+generar_token() {
+    head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'
+}
+for variable in WM_W_TOKEN WM_API_TOKEN; do
+    if ! grep -q "^${variable}=." .env; then
+        valor=$(generar_token)
+        if grep -q "^${variable}=" .env; then
+            sed -i "s|^${variable}=.*|${variable}=${valor}|" .env
+        else
+            echo "${variable}=${valor}" >> .env
+        fi
+        echo "Generado ${variable} en .env (para verlo: grep ${variable} .env)"
+    fi
+done
+chmod 600 .env  # solo lo lee el usuario de la instancia
+
+set -a
+. ./.env
+set +a
 
 if [ $# -ge 1 ]; then
     IP_PUBLICA="$1"

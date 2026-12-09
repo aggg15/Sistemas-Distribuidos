@@ -130,6 +130,25 @@ dada de alta y autenticada. Las auditorías se consultan con
 | INT-11 | Auditoría tras INT-01…INT-10 | Todas las acciones del catálogo aparecen con fecha, origen e IP |
 | INT-12 | OpenWeather no disponible / 429 | WM_W conserva el último estado y lo informa; sin cancelaciones falsas |
 
+**Automatizados** en [`tests/test_e2e.py`](../../tests/test_e2e.py) (INT-01…INT-12 y
+REG-02…REG-07; REG-01 es la batería normal). Se ejecutan con
+
+```bash
+python scripts/pruebas_e2e.py
+```
+
+que levanta una pila aparte (`docker compose -p wm-e2e`: CENTRAL con TLS,
+Kafka, WM_Registry y Front) con la BD vacía y tokens de prueba aleatorios, y
+contra ella pone en marcha en el PC estaciones reales (Monitor + Engine),
+operarios y WM_W. OpenWeather se simula (el clima real no se controla). Al
+terminar borra la pila (`--mantener` la deja para mirarla). Sin `WM_E2E=1` el
+módulo se omite: no afecta a `python -m unittest` ni a GitHub Actions.
+
+Además de lo de la tabla, comprueba que una clave errónea en el Engine produce
+`MENSAJE_RECHAZADO` (INT-04b) y que **todo** lo que las estaciones de la
+prueba intercambian por `wm.ordenes` y `wm.eventos_ws` va cifrado (INT-11).
+INT-10 comprueba las secciones y rutas del Front; las capturas son del #30.
+
 ## 6. Regresión de Release 1 (REG) — [#26](https://github.com/aggg15/Sistemas-Distribuidos/issues/26)
 
 | ID | Escenario (docs/DISENO.md §10 y guía de R1) | Resultado esperado |
@@ -140,7 +159,13 @@ dada de alta y autenticada. Las auditorías se consultan con
 | REG-04 | Caída del FO | El riego sigue; al volver recibe su resumen |
 | REG-05 | Caída de CENTRAL | Riegos en curso terminan; al volver recupera estaciones (con sus claves) y riegos abiertos |
 | REG-06 | Bloquear/activar desde el panel R1 y desde la API | Igual que en R1 |
-| REG-07 | Fichero de peticiones del FO (`WM_FO/peticiones_5_riegos.txt`) | Igual que en R1 |
+| REG-07 | Fichero de peticiones del FO (`WM_FO/peticiones_5_riegos.txt`) | Igual que en R1 (en la prueba, un fichero con el mismo formato y las estaciones de la prueba) |
+
+REG-05 se prueba con `docker compose restart central`, que es como se para
+CENTRAL al actualizarla en AWS. La primera ejecución destapó que una parada
+ordenada de CENTRAL cortaba los riegos en curso (`DESCONEXION`), en contra de
+DISENO.md §10; corregido en `SesionMonitor.cerrar` (prueba
+`PruebasCentralQueSeApaga` en `tests/test_riegos.py`).
 
 ## 7. Registro de resultados
 
@@ -150,3 +175,5 @@ dada de alta y autenticada. Las auditorías se consultan con
 | 27/11/2026 | rama `feat/r2-registry-front-node` | Local (macOS, Python 3.9.6 y 3.14, Node.js 26) y Docker Compose | REG-01, #3, #22, SEC-01 | Python y Node en verde; Registry + Front + CENTRAL en Docker | IA, revisión pendiente | Salida de `python -m unittest` y `npm test`; PR en GitHub |
 | 30/11/2026 | rama `test/r2-seguridad` | Local (macOS, Python 3.14, Node.js) | SEC-01…SEC-13 (automáticos), SEC-12 con `--historial` (60 commits) | 305 pruebas Python y `npm test` en verde; 0 posibles secretos | IA, revisión pendiente | Salida de `python -m unittest`, `npm test` y `scripts/buscar_secretos.py --historial` |
 | 03/12/2026 | `47f98d3` | Local (macOS, Python 3.14, Node.js 26) y Docker Compose (CENTRAL, Kafka, Registry, Front) | SEC-02, SEC-03, SEC-07, SEC-08, SEC-12, SEC-13 (manuales M1–M5) | Los cinco pasan: solo TLS 1.3 en la red, 3 `AUTH_KO`/`HANDSHAKE_TLS` con otra CA, Kafka solo con `cifrado`, inyecciones rechazadas, 0 secretos, HTML mostrado como texto | IA, revisión pendiente | [`evidencias/seguridad/`](evidencias/seguridad/README.md) |
+| 05/12/2026 | `d218861` (rama `feat/r2-despliegue`) | Local (Windows 10, Python 3.14, Docker Desktop 29.10.1) | INT-01…INT-12, REG-02…REG-07 (`scripts/pruebas_e2e.py`) | 13 de 14: REG-05 falla, una parada ordenada de CENTRAL corta los riegos en curso (`DESCONEXION`) | IA, revisión pendiente | Salida de `scripts/pruebas_e2e.py` |
+| 05/12/2026 | `d218861` + corrección de `SesionMonitor.cerrar` | Igual | REG-01; INT-01…INT-12, REG-02…REG-07 | 324 pruebas Python OK (17 omitidas: 3 de POSIX y las 14 E2E); E2E: **14 de 14 OK** en 117 s. INT-05: alerta en 4,1 s; INT-11: 21 acciones auditadas, 106 mensajes de Kafka de las estaciones, todos cifrados | IA, revisión pendiente | Salida de `python -m unittest` y `scripts/pruebas_e2e.py` |

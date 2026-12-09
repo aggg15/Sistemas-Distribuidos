@@ -471,6 +471,151 @@ estos y no fernet», con el PDF del temario de seguridad de la asignatura
 
 **Revisión humana:** pendiente.
 
+### 2026-12-05 · Issue #28 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, seguimos con el #28».
+
+**Resultado:**
+
+- `deploy/arrancar_aws.sh`: crea el `.env` a partir de `.env.example` si no
+  existe, genera al azar `WM_W_TOKEN` y `WM_API_TOKEN` si están vacíos (sin
+  mostrarlos) y deja el fichero con permisos 600. Probado en una carpeta
+  temporal: la segunda ejecución no cambia nada.
+- `scripts/comprobar_aws.py`: desde un PC del laboratorio comprueba Kafka
+  (TCP), CENTRAL (handshake TLS con la CA del proyecto), API_Central, el
+  Registry (HTTPS con la CA) y el Front, solo con consultas. Probado contra
+  CENTRAL, Registry y Front reales en local (Kafka KO a propósito) y con una
+  CA ajena (rechaza los certificados).
+- `docs/release2/DESPLIEGUE_R2.md`: guía de la Release 2 (servicios y puertos,
+  `t3.medium`, reglas 8443 y 8000, Elastic IP y por qué, secretos y a dónde
+  copiarlos, comprobación, mantenimiento, paso desde la Release 1 y problemas
+  habituales). Aviso en la guía de la Release 1.
+- Los pasos en la consola de AWS (reglas, Elastic IP, ejecutar el script) los
+  hace el equipo: no se pueden probar desde aquí.
+
+**Revisión humana:** pendiente.
+
+### 2026-12-05 · Issue #29 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «sigue» (continuar con los scripts de los PCs del laboratorio).
+
+**Resultado:**
+
+- `scripts/pc2_estaciones.bat|.sh IP_AWS [FICHERO]`: comprueba la parte cloud
+  (`comprobar_aws.py`) y abre el Monitor y el Engine de cada estación de
+  `scripts/estaciones_caso_base.txt` (las mismas que da de alta `central.sh`),
+  con los Engines en 9100, 9101...
+- `scripts/pc1_oficina.bat|.sh IP_AWS [N]`: abre N operarios y WM_W y avisa si
+  faltan el token de WM_W o la API key de OpenWeather.
+- `scripts/ventanas.sh`: abre ventanas en los terminales habituales de Linux o
+  muestra el comando si no hay ninguno. `parar_local.bat` cierra por prefijo
+  (cualquier estación, operario y WM_W).
+- Los scripts de cada módulo (`monitor`, `engine`, `operario`, `wm_w`) ya
+  servían para la Release 2: el Monitor toma el Registry de `https://IP:8443`
+  y la CA de `certs/ca.pem`.
+- `docs/release2/LABORATORIO_R2.md`: preparación de cada PC, secretos de
+  WM_W, alta de las estaciones, ciudades para la demostración, orden de
+  arranque y problemas habituales.
+- Comprobado: sintaxis de los `.sh`, el bucle del `.bat` con una copia que
+  escribe los comandos en lugar de abrir ventanas (4 estaciones, ubicaciones
+  con espacios, puertos 9100–9103) y el aviso sin terminal gráfico. El
+  arranque real en dos PCs del laboratorio queda para el #30.
+
+**Revisión humana:** pendiente.
+
+### 2026-12-05 · Issue #31 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, sigue» (documentación técnica de la Release 2).
+
+**Resultado:**
+
+- `docs/release2/API.md`: referencia final de API_Central (consultas,
+  operaciones con `WM_API_TOKEN`, rutas de WM_W y rutas de la Release 1),
+  WM_Registry y Front, sacada del código (`api_central.py`, `app.js` de cada
+  servicio): rutas, cuerpos, respuestas, códigos de error y ejemplos con curl.
+- `README.md` reescrito para la Release 2: qué hace cada parte, estructura con
+  los módulos nuevos, requisitos (Python, Node.js, Docker), puesta en marcha
+  (cloud, PCs del laboratorio y módulo a módulo), pruebas de Python y de Node
+  y un índice único de la documentación de las dos releases.
+- Comprobado que todos los enlaces locales del README y de las guías nuevas
+  apuntan a ficheros que existen.
+- Queda la revisión cruzada de la documentación por los dos integrantes.
+
+**Revisión humana:** pendiente.
+
+### 2026-12-05 · Prueba con contenedores del #27 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está instalado, prueba el docker compose» (tras instalar
+Docker Desktop; antes hubo que activar la plataforma de máquina virtual y el
+hipervisor de Windows, que hizo el integrante como administrador).
+
+**Resultado** (Docker 29.10.1, certificado de prueba para `localhost`, sin `.env`):
+
+- `docker compose up -d --build` construye las tres imágenes y levanta
+  CENTRAL, Kafka, WM_Registry y Front; ninguno se reinicia.
+  `scripts/comprobar_aws.py localhost`: los cinco puertos `[OK]` (TLS 1.3).
+- Escenario de punta a punta contra los contenedores con un Monitor y un
+  Engine reales en el PC: alta en el Registry por HTTPS, autenticación TLS en
+  CENTRAL, clave entregada al Engine, riego de 10 s ordenado desde el panel,
+  visto en API_Central y a través del Front, y cerrado en la BD (TIEMPO,
+  2,31 L). En Kafka, `wm.ordenes` lleva `{"ws_id", "cifrado": "AQAAAAB…"}`
+  (token AES-256-GCM, nada en claro). La auditoría recoge toda la secuencia.
+- Observación para el #30: en Docker Desktop (Windows) la IP auditada es la
+  de la puerta de enlace de Docker (172.18.0.1); en la instancia de AWS
+  (Linux) debe verse la IP real del cliente.
+
+**Revisión humana:** pendiente.
+
+### 2026-12-05 · Issue #26 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, sigue con el #26».
+
+**Resultado:**
+
+- `tests/test_e2e.py`: escenarios INT-01…INT-12 y REG-02…REG-07 con los
+  componentes reales (CENTRAL con TLS, Kafka, Registry y Front en Docker;
+  estaciones, operarios y WM_W en el PC; OpenWeather simulado). Cada escenario
+  usa sus propias estaciones. Se omite sin `WM_E2E=1`.
+- `scripts/pruebas_e2e.py`: levanta una pila aparte (`-p wm-e2e`) con la BD
+  vacía y tokens aleatorios, espera a `comprobar_aws.py`, ejecuta las pruebas
+  y borra la pila.
+- **Fallo real encontrado (REG-05):** al pararse CENTRAL de forma ordenada
+  (`docker stop`, reinicio, actualización en AWS) se cerraban las sesiones de
+  los Monitores como si hubieran caído y se cortaban los riegos en curso con
+  `DESCONEXION`, en contra de DISENO.md §10. Corregido: `SesionMonitor` recibe
+  el aviso de parada de CENTRAL y en ese caso no corta el riego (lo recupera al
+  volver). Prueba unitaria nueva en `tests/test_riegos.py`.
+- Resultado final: 324 pruebas unitarias OK y E2E 14 de 14 en 117 s
+  (registrado en TEST_PLAN §7).
+
+**Revisión humana:** pendiente.
+
+### 2026-12-05 · Revisión contra la guía de corrección de la Release 2 · Claude Code (Claude Opus 5.5)
+
+**Prompt:** «ya está subido, sigue» (preparación de la demostración, #34). Antes
+de escribir el guion se contrastó el código con
+`Practica_SD_WaterManagement_2026_2027_Release2_GuiaCorreccion.pdf`.
+
+**Resultado** (huecos encontrados y corregidos):
+
+- «WS X no disponible. WS fuera de servicio.»: el texto de la denegación pasa a
+  ser `WS-04 no disponible. WS fuera de servicio (Alerta climática | bloqueo
+  manual | clave revocada).` (CENTRAL, Front y FO).
+- «Imposible acceder al clima. Conexión con OpenWeather no disponible.»: WM_W
+  comunica a API_Central la falta de datos (`PUT /clima/{ws_id}` con `error`);
+  CENTRAL lo avisa una vez y otra al recuperarse; el Front lo muestra en la
+  tabla del clima y en sus mensajes. Prueba nueva en `tests/test_api_central.py`.
+- «Todos ellos con Docker»: `scripts/wm_w.bat|.sh` ejecutan WM_W en el contenedor
+  del proyecto con `data/` montada (secretos y ciudades editables en caliente);
+  Python solo si no hay Docker. Probado con la imagen local.
+- Esa prueba destapó que un `localizaciones.json`, `wm_w.token` u
+  `openweather.key` guardado con BOM (Bloc de notas, PowerShell) no se leía bien:
+  WM_W los lee ahora con `utf-8-sig`. Dos pruebas nuevas.
+- Pendiente de decidir con el equipo: la carpeta `prompts/` que pide la guía en
+  la estructura del repositorio.
+
+**Revisión humana:** pendiente.
+
 ## Prompts
 
 ### Prompt 1 · Planificación de Release 2 (2026-11-17)

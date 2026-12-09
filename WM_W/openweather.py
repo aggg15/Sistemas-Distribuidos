@@ -71,7 +71,7 @@ def cargar_api_key(fichero=None):
     clave = os.getenv("OPENWEATHER_API_KEY", "").strip()
     if not clave and fichero:
         try:
-            clave = Path(fichero).read_text(encoding="utf-8").strip()
+            clave = Path(fichero).read_text(encoding="utf-8-sig").strip()
         except OSError:
             clave = ""
     return clave or None

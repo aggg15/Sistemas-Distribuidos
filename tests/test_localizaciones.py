@@ -68,6 +68,12 @@ class PruebasLocalizaciones(unittest.TestCase):
         self.assertEqual(set(json.loads(self.ruta.read_text(encoding="utf-8"))),
                          {"WS-04", "WS-05", "WS-07"})
 
+    def test_fichero_guardado_con_bom(self):
+        # El Bloc de notas y PowerShell de Windows guardan a veces UTF-8 con BOM.
+        self.ruta.parent.mkdir(parents=True)
+        self.ruta.write_bytes(b"\xef\xbb\xbf" + json.dumps({"WS-04": "Oslo,NO"}).encode())
+        self.assertEqual(Localizaciones(self.ruta).actuales(), {"WS-04": "Oslo,NO"})
+
     def test_validar_descarta_entradas_raras(self):
         buenas, malas = validar({"WS-04": "Alicante,ES", "WS-05": "", "WS-06": 3, "": "X"})
         self.assertEqual(buenas, {"WS-04": "Alicante,ES"})
