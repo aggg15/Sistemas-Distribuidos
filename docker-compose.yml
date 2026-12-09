@@ -41,6 +41,9 @@ services:
       # Token de las operaciones de control de API_Central (#16), también en el .env.
       WM_API_TOKEN: ${WM_API_TOKEN:-}
       WM_API_CORS_ORIGIN: ${WM_API_CORS_ORIGIN:-}
+      # Horas de validez de la credencial del Registry («tokens caducables»).
+      # Con 0.02 (72 s) se puede enseñar la caducidad en directo.
+      WM_CADUCIDAD_CREDENCIAL_H: ${WM_CADUCIDAD_CREDENCIAL_H:-24}
     volumes:
       - wm-datos:/app/data
       - ./certs:/app/certs:ro
